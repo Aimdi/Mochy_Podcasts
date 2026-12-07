@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head><title>My shows</title></head>
+  <body>
+    <outline text="feeds">
+      <outline type="rss" text="Tidepool Radio" title="Tidepool Radio" xmlUrl="https://feeds.example/tidepool.xml" htmlUrl="https://tidepool.example/"/>
+      <outline type="rss" text="The Morning Ferry" xmlUrl="https://feeds.example/ferry.xml"/>
+      <outline type="rss" text="Same show twice" xmlUrl="https://feeds.example/ferry.xml"/>
+      <outline type="rss" text="No link here"/>
+    </outline>
+  </body>
+</opml>

@@ -1,0 +1,10 @@
+.gradle/
+build/
+.kotlin/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# the mochypck SDK checkout made by scripts/fetch-sdk.sh
+sdk/
