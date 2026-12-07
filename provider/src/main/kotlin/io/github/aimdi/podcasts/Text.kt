@@ -160,6 +160,13 @@ internal class Remembered<K : Any, V : Any>(private val maxEntries: Int, private
         map[key] = Kept(value, now())
     }
 
+    /** everything still fresh, newest use last */
+    @Synchronized
+    fun values(): List<V> {
+        val time = now()
+        return map.values.filter { time - it.at <= maxAgeMs }.map { it.value }
+    }
+
     @Synchronized
     fun remove(key: K) {
         map.remove(key)

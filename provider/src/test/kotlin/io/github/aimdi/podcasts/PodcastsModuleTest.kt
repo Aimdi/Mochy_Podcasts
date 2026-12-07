@@ -83,10 +83,58 @@ class PodcastsModuleTest {
     }
 
     @Test
-    fun typingSuggestionsNeverReachTheNetwork() = runBlocking {
+    fun typingShowsMatchingShowsStraightAway() = runBlocking {
         val (module, host) = module()
-        module.searchSuggestions("tide")
+        // one or two letters ask nothing
+        assertTrue(module.searchSuggestions("t").recommendedItems.isEmpty())
+        module.searchSuggestions("ti")
         assertTrue(host.asked.isEmpty())
+
+        val typed = module.searchSuggestions("tide")
+        assertEquals(listOf("Tidepool Radio", "Tide Tables After Dark"), typed.queries)
+        assertEquals(FakeHost.ShowAlbum, (typed.recommendedItems.first() as AlbumItem).browseId)
+        assertEquals(1, host.asked.size)
+
+        // the same letters again, and then the full search for them, ask nothing new about shows
+        module.searchSuggestions("tide")
+        module.searchSummary("tide")
+        assertEquals(1, host.asked.count { "entity=podcast&" in it })
+    }
+
+    @Test
+    fun showsAlreadyAtHandAreSuggestedWithoutAsking() = runBlocking {
+        val (module, host) = module()
+        module.addLink("https://feeds.example/tidepool.xml")
+        val before = host.asked.size
+        val typed = module.searchSuggestions("ra")
+        assertEquals(listOf("Tidepool Radio"), typed.queries)
+        assertEquals(before, host.asked.size)
+    }
+
+    @Test
+    fun fastTypingDoesNotUseUpTheDirectory() = runBlocking {
+        val (module, host) = module()
+        var time = 1_000_000L
+        module.now = { time }
+        repeat(30) { module.searchSuggestions("tidepool number $it") }
+        assertEquals(10, host.asked.size)
+        // a minute later there's room again
+        time += 61_000
+        module.searchSuggestions("tidepool later")
+        assertEquals(11, host.asked.size)
+    }
+
+    @Test
+    fun aLinkPastedIntoSearchFindsItsShow() = runBlocking {
+        val (module, _) = module()
+        val byFeed = module.searchSummary("https://feeds.example/tidepool.xml")
+        assertEquals(listOf("Shows", "Episodes"), byFeed.summaries.map { it.title })
+        assertEquals("Tidepool Radio", byFeed.summaries[0].items.single().title)
+        assertEquals(4, byFeed.summaries[1].items.size)
+
+        val byApple = module.searchSuggestions("https://podcasts.apple.com/us/podcast/tidepool-radio/id1500000001")
+        assertEquals(FakeHost.ShowAlbum, (byApple.recommendedItems.single() as AlbumItem).browseId)
+        assertTrue(module.searchSummary("https://gone.example/feed.xml").summaries.isEmpty())
     }
 
     // ---- a show's page ----
@@ -382,11 +430,46 @@ class PodcastsModuleTest {
     }
 
     @Test
+    fun savingAShowFromItsPageFollowsIt() = runBlocking {
+        val saved = HashMap<String, String>()
+        val (module, _) = module(FakeHost.withDirectory(saved))
+        module.searchSummary("tidepool")
+        assertTrue(module.likePlaylist(FakeHost.ShowAlbum, true))
+        assertEquals(listOf("Tidepool Radio"), module.items.map { it.name })
+        assertEquals("New episodes", module.home().sections.first().title)
+
+        // after a restart nothing is remembered but the id, and saving still works
+        val (again, _) = module(FakeHost.withDirectory(HashMap()))
+        assertTrue(again.likePlaylist(FakeHost.ShowAlbum, true))
+        assertEquals(listOf("Tidepool Radio"), again.items.map { it.name })
+
+        assertTrue(module.likePlaylist(FakeHost.ShowAlbum, false))
+        assertTrue(module.items.isEmpty())
+        assertTrue(module(FakeHost.withDirectory(saved)).first.items.isEmpty())
+        // an album of some other catalog isn't ours to follow
+        assertFalse(module.likePlaylist("MPREb_something", true))
+    }
+
+    @Test
+    fun followingAShowByTypingItsName() = runBlocking {
+        val (module, host) = module()
+        // the show called exactly that wins over the one the directory lists first
+        assertEquals(ItemsAdded.Added(listOf("Tide Tables After Dark")), module.addLink("tide tables after dark"))
+        assertEquals(ItemsAdded.Added(listOf("Tidepool Radio")), module.addLink("tidepool"))
+        assertEquals(2, module.items.size)
+
+        val nothing = FakeHost()
+        nothing.on("/search?") { HttpResponse(200, """{"resultCount":0,"results":[]}""".toByteArray()) }
+        assertEquals(ItemsAdded.Problem(ItemProblem.NothingFound), module(nothing).first.addLink("no such show anywhere"))
+        assertTrue(host.asked.none { "no such show" in it })
+    }
+
+    @Test
     fun aLinkThatIsNotAShowSaysWhy() = runBlocking {
         val host = FakeHost.withDirectory()
         host.on("https://page.example/") { HttpResponse(200, "<html><body>hello</body></html>".toByteArray()) }
         val (module, _) = module(host)
-        assertEquals(ItemsAdded.Problem(ItemProblem.NotALink), module.addLink("my favourite show"))
+        assertEquals(ItemsAdded.Problem(ItemProblem.NotALink), module.addLink("   "))
         assertEquals(ItemsAdded.Problem(ItemProblem.Unreachable), module.addLink("https://gone.example/feed.xml"))
         assertEquals(ItemsAdded.Problem(ItemProblem.NothingFound), module.addLink("https://page.example/"))
         assertEquals(ItemsAdded.Problem(ItemProblem.NothingFound), module.addLink("https://podcasts.apple.com/us/podcast/x/id42424242"))

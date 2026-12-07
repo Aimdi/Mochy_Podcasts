@@ -43,6 +43,7 @@ import com.mochyy.mochymusic.module.catalog.MoodAndGenres
 import com.mochyy.mochymusic.module.catalog.NextResult
 import com.mochyy.mochymusic.module.catalog.SearchFilter
 import com.mochyy.mochymusic.module.catalog.SearchResult
+import com.mochyy.mochymusic.module.catalog.SearchSuggestions
 import com.mochyy.mochymusic.module.catalog.SearchSummary
 import com.mochyy.mochymusic.module.catalog.SearchSummaryPage
 import com.mochyy.mochymusic.module.catalog.SongItem
@@ -91,6 +92,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     private val searches = Remembered<String, Any>(40, 10 * Minute) { now() }
     private val feedLocks = ConcurrentHashMap<String, Any>()
     private val saved = ConcurrentHashMap.newKeySet<String>()
+    private val suggestionTimes = ArrayDeque<Long>()
 
     @Volatile private var subscriptions: List<Show> = emptyList()
     @Volatile private var region = "us"
@@ -184,8 +186,19 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     override suspend fun searchSummary(query: String): SearchSummaryPage = io {
         val text = query.trim()
         if (text.isEmpty()) return@io SearchSummaryPage()
+        // a show's link pasted into search opens that show, the same as searching for its name
+        if (looksLikeLink(text)) {
+            val show = showAt(text).getOrNull() ?: return@io SearchSummaryPage()
+            val latest = runCatching { loadFeed(show.key) }.getOrNull()?.episodes.orEmpty().take(10)
+            return@io SearchSummaryPage(
+                listOfNotNull(
+                    SearchSummary("Shows", listOf(albumOf(show))),
+                    latest.takeIf { it.isNotEmpty() }?.let { SearchSummary("Episodes", it.map { episode -> songOf(episode, show) }) },
+                ),
+            )
+        }
         val (foundShows, foundEpisodes) = coroutineScope {
-            val a = async(Dispatchers.IO) { searchShows(text, 20) }
+            val a = async(Dispatchers.IO) { searchShows(text, FullSearchShows) }
             val b = async(Dispatchers.IO) { searchEpisodes(text, 25) }
             a.await() to b.await()
         }
@@ -200,6 +213,16 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     override suspend fun search(query: String, filter: SearchFilter): SearchResult = io {
         val text = query.trim()
         if (text.isEmpty()) return@io SearchResult()
+        if (looksLikeLink(text)) {
+            val show = showAt(text).getOrNull() ?: return@io SearchResult()
+            return@io SearchResult(
+                when (filter.value) {
+                    SearchFilter.FILTER_ALBUM.value -> listOf(albumOf(show))
+                    SearchFilter.FILTER_SONG.value -> runCatching { loadFeed(show.key) }.getOrNull()?.episodes.orEmpty().take(50).map { songOf(it, show) }
+                    else -> emptyList()
+                },
+            )
+        }
         val items: List<CatalogItem> = when (filter.value) {
             SearchFilter.FILTER_ALBUM.value -> searchShows(text, 50).map(::albumOf)
             SearchFilter.FILTER_ARTIST.value -> searchAuthors(text).map { ArtistItem(id = Ids.ArtistPrefix + it.id, title = it.name, channelId = Ids.ArtistPrefix + it.id) }
@@ -209,6 +232,70 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         }
         SearchResult(items)
     }
+
+    /**
+     * shows while you type. the ones already at hand (followed, in the charts, seen lately) come first and cost nothing;
+     * the directory is only asked from the third letter on, and not more often than it puts up with
+     */
+    override suspend fun searchSuggestions(query: String): SearchSuggestions = io {
+        val text = query.trim()
+        if (text.length < 2) return@io SearchSuggestions()
+        if (looksLikeLink(text)) {
+            // only apple's links here: reading a whole feed for every letter typed would be too much
+            val show = AppleDirectory.showIdIn(text)?.let { id -> shows.get("i$id") ?: directory.show(id)?.let(::note) }
+            return@io SearchSuggestions(recommendedItems = listOfNotNull(show).map(::albumOf))
+        }
+        val words = text.lowercase()
+        val followed = subscriptions.map { shows.get(it.key) ?: it }
+        val atHand = (followed + shows.values()).distinctBy { it.key }
+            .filter { words in it.title.lowercase() }
+            .sortedBy { if (it.title.lowercase().startsWith(words)) 0 else 1 }
+        val found = if (text.length >= 3) runCatching { suggestedShows(text) }.getOrDefault(emptyList()) else emptyList()
+        val all = (atHand.take(SuggestionsAtHand) + found).distinctBy { it.key }.take(SuggestionSize)
+        SearchSuggestions(queries = all.map { it.title }.distinct().take(SuggestionQueries), recommendedItems = all.map(::albumOf))
+    }
+
+    // the same question the full search asks, so pressing enter after the suggestions costs no second request
+    @Suppress("UNCHECKED_CAST")
+    private fun suggestedShows(text: String): List<Show> {
+        (searches.get("$country|shows|$FullSearchShows|${text.lowercase()}") as? List<Show>)?.let { return it }
+        if (!mayAskForSuggestions()) return emptyList()
+        return searchShows(text, FullSearchShows)
+    }
+
+    @Synchronized
+    private fun mayAskForSuggestions(): Boolean {
+        val time = now()
+        while (suggestionTimes.isNotEmpty() && time - suggestionTimes.first() > Minute) suggestionTimes.removeFirst()
+        if (suggestionTimes.size >= SuggestionsPerMinute) return false
+        suggestionTimes.addLast(time)
+        return true
+    }
+
+    private fun looksLikeLink(text: String): Boolean =
+        ' ' !in text && (text.startsWith("http://") || text.startsWith("https://") || text.startsWith("feed://"))
+
+    /** the show behind an apple podcasts link or a feed link */
+    private fun showAt(link: String): Result<Show> {
+        var text = link.trim()
+        AppleDirectory.showIdIn(text)?.let { id ->
+            val show = shows.get("i$id")?.takeIf { it.feedUrl != null } ?: directory.show(id)
+                ?: return Result.failure(NoShow(if (offline) ItemProblem.Unreachable else ItemProblem.NothingFound))
+            return Result.success(note(show))
+        }
+        if (text.startsWith("feed://")) text = "https://" + text.removePrefix("feed://")
+        if (!text.startsWith("http://") && !text.startsWith("https://")) text = "https://$text"
+        val key = Ids.feedKey(text)
+        feeds.get(key)?.let { return Result.success(it.show) }
+        val bytes = download(text) ?: return Result.failure(NoShow(ItemProblem.Unreachable))
+        val feed = RssFeed.parse(bytes, key, text)?.takeIf { it.episodes.isNotEmpty() } ?: return Result.failure(NoShow(ItemProblem.NothingFound))
+        feeds.put(key, feed)
+        val show = note(feed.show)
+        keep(show)
+        return Result.success(show)
+    }
+
+    private class NoShow(val problem: ItemProblem) : Exception()
 
     private fun searchShows(query: String, limit: Int): List<Show> = searched("shows|$limit|$query") {
         directory.searchShows(query, country, limit).onEach(::note)
@@ -622,33 +709,46 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
 
     override val itemsLabel = "Shows you follow"
     override val itemsAbout =
-        "Paste a show's RSS feed link or its Apple Podcasts link to follow it. New episodes of the shows here get their own row on Home. " +
-            "Moving from another podcast app? Export its OPML file and add that."
+        "Type a show's name to follow it, or paste its Apple Podcasts or RSS feed link. Saving a show from its own page follows it too. " +
+            "New episodes of the shows here get their own row on Home. Moving from another podcast app? Export its OPML file and add that."
 
     override val items: List<ModuleItem>
         get() = subscriptions.map { show ->
             ModuleItem(id = show.key, name = show.title, detail = show.author.ifBlank { show.feedUrl.orEmpty() }, icon = show.image, working = null)
         }
 
+    /** a show's link, or simply its name: the best match in the directory is the one that gets followed */
     override suspend fun addLink(link: String): ItemsAdded = io {
-        var text = link.trim()
-        AppleDirectory.showIdIn(text)?.let { id ->
-            val show = directory.show(id) ?: return@io ItemsAdded.Problem(if (offline) ItemProblem.Unreachable else ItemProblem.NothingFound)
-            follow(listOf(note(show)))
-            return@io ItemsAdded.Added(listOf(show.title))
+        val text = link.trim()
+        if (text.isEmpty()) return@io ItemsAdded.Problem(ItemProblem.NotALink)
+        val surelyALink = looksLikeLink(text) || "apple.com" in text
+        // "feeds.example/show.xml" and a bare apple number are links too, but so might be a show called "Mr.Something" or "1984"
+        val maybeALink = surelyALink || text.toLongOrNull() != null || (' ' !in text && LooksLikeHost.containsMatchIn(text))
+        val linked = if (maybeALink) showAt(text) else null
+        val show = linked?.getOrNull() ?: run {
+            if (surelyALink) return@io ItemsAdded.Problem((linked?.exceptionOrNull() as? NoShow)?.problem ?: ItemProblem.Unreachable)
+            if (offline) return@io ItemsAdded.Problem(ItemProblem.Unreachable)
+            val found = searchShows(text, FullSearchShows)
+            val words = text.lowercase()
+            // the show called exactly that, before whatever the directory happens to rank first
+            found.firstOrNull { it.title.lowercase() == words } ?: found.firstOrNull()
+                ?: return@io ItemsAdded.Problem((linked?.exceptionOrNull() as? NoShow)?.problem ?: ItemProblem.NothingFound)
         }
-        if (text.startsWith("feed://")) text = "https://" + text.removePrefix("feed://")
-        if (!text.startsWith("http://") && !text.startsWith("https://")) {
-            if (' ' in text || '.' !in text) return@io ItemsAdded.Problem(ItemProblem.NotALink)
-            text = "https://$text"
+        follow(listOf(show))
+        ItemsAdded.Added(listOf(show.title))
+    }
+
+    /** the save button on a show's page: saving a show follows it, taking it out of the library unfollows it */
+    override suspend fun likePlaylist(playlistId: String, like: Boolean): Boolean = io {
+        if (!playlistId.startsWith(Ids.ShowPrefix)) return@io false
+        val key = playlistId.removePrefix(Ids.ShowPrefix)
+        if (!like) {
+            removeItem(key)
+            return@io true
         }
-        val key = Ids.feedKey(text)
-        val bytes = download(text) ?: return@io ItemsAdded.Problem(ItemProblem.Unreachable)
-        val feed = RssFeed.parse(bytes, key, text) ?: return@io ItemsAdded.Problem(ItemProblem.NothingFound)
-        if (feed.episodes.isEmpty()) return@io ItemsAdded.Problem(ItemProblem.NothingFound)
-        feeds.put(key, feed)
-        follow(listOf(note(feed.show)))
-        ItemsAdded.Added(listOf(feed.show.title))
+        val show = shows.get(key) ?: subscriptions.firstOrNull { it.key == key } ?: runCatching { loadFeed(key) }.getOrNull()?.show ?: return@io false
+        follow(listOf(show))
+        true
     }
 
     /** an opml export from another podcast app, as it is or inside a zip */
@@ -754,7 +854,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.0.0"
+        const val Version = "1.1.0"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -773,6 +873,13 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
 
         private const val Minute = 60_000L
         private const val Hour = 60 * Minute
+        // apple's search answers about twenty questions a minute; typing gets part of that, the rest stays for real searches
+        private const val SuggestionsPerMinute = 10
+        private const val SuggestionSize = 8
+        private const val SuggestionsAtHand = 4
+        private const val SuggestionQueries = 5
+        private const val FullSearchShows = 20
+        private val LooksLikeHost = Regex("^[^/\\s]+\\.[A-Za-z]{2,}(/|$)")
         private const val ChartSize = 50
         private const val ShelfSize = 20
         private const val UpNextSize = 25

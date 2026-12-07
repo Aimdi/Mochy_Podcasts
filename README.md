@@ -6,11 +6,11 @@ Search for shows, browse the charts, follow the ones you like and play their epi
 
 ## What you get
 
-- **Search** for shows, episodes and publishers.
+- **Search** for shows, episodes and publishers. Matching shows appear while you type, and a show's link pasted into the search box opens that show.
 - **Home** with new episodes from the shows you follow, your shows, the top podcasts in your country and a few shelves by topic.
 - **Explore** with charts and 19 topics (News, Comedy, True Crime, ...).
+- **Follow with one tap** from a show's page (see below).
 - **Show pages** with the description and the episode list. In Mochy a show looks like an album and its episodes like songs.
-- **Follow shows** from the module's own page: paste an Apple Podcasts link, paste any RSS feed address, or import an OPML file exported from another podcast app.
 - **Up next** continues with the following episode of the same show.
 
 ## Install
@@ -20,6 +20,18 @@ Search for shows, browse the charts, follow the ones you like and play their epi
 3. Turn the pack on and **drag it to the top of the list**.
 
 Step 3 matters: Mochy shows one catalog at a time, the first one in the list. While Podcasts is on top, Home, Search and Explore show podcasts. Drag your music pack back to the top to get music again. Nothing is lost when you switch.
+
+## Following a show
+
+The quick way: open the show and tap the **save** button on its page, the same one that saves a music album. The show is now followed, its new episodes get a row on Home, and it also sits with your saved albums in Mochy's library. Tap save again to unfollow.
+
+You can also follow from the module's own page (Settings → Modules → Podcasts → Shows you follow) by typing into the add box:
+
+- the show's **name**, and the best match is followed,
+- its **Apple Podcasts link**,
+- or its **RSS feed address**.
+
+Moving from another podcast app? Export its OPML file and add that file there.
 
 ## Settings
 
@@ -38,7 +50,7 @@ The pack runs in Mochy's sandbox for community packs. It cannot touch files, and
 
 ## Limits to know about
 
-- **Tested without a phone.** The pack is covered by 49 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. It has not yet been run inside the app on a real device, and the tests use hand-written sample answers in Apple's format rather than the live service. Please open an issue if something misbehaves.
+- **Tested without a phone.** The pack is covered by 54 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. It has not yet been run inside the app on a real device, and the tests use hand-written sample answers in Apple's format rather than the live service. Please open an issue if something misbehaves.
 - Mochy caps a single download at 10 MB. For shows with an enormous feed the pack loads the first 8 MB, and if that fails it falls back to the latest 200 episodes from Apple.
 - Podcasts replace the music catalog while the pack is on top (see Install). Mochy has no way yet to show two catalogs side by side.
 - Video-only episodes are skipped.
