@@ -61,7 +61,7 @@ class BridgeTest {
 
         val search = module.searchSummary("tidepool")
         assertTrue(search.summaries[0].items.first() is AlbumItem)
-        assertTrue(search.summaries[1].items.first() is SongItem)
+        assertTrue(search.summaries.last().items.first() is SongItem)
         assertTrue(module.search("tidepool", SearchFilter.FILTER_ALBUM).items.isNotEmpty())
 
         assertEquals(ItemsAdded.Added(listOf("Tidepool Radio")), module.addLink("1500000001"))

@@ -40,7 +40,8 @@ class PodcastsModuleTest {
     fun searchListsShowsAsAlbumsAndEpisodesAsSongs() = runBlocking {
         val (module, _) = module()
         val page = module.searchSummary("tidepool")
-        assertEquals(listOf("Shows", "Episodes"), page.summaries.map { it.title })
+        // the show named like what was typed, then the other podcasts under a heading that says so, then episodes
+        assertEquals(listOf("Podcasts", "Podcasts", "Episodes"), page.summaries.map { it.title })
 
         val show = page.summaries[0].items.first() as AlbumItem
         assertEquals("Tidepool Radio", show.title)
@@ -50,9 +51,9 @@ class PodcastsModuleTest {
         assertEquals("podartist_900100", show.artists!!.single().id)
         assertTrue(show.thumbnail.endsWith("/600x600bb.jpg"))
         assertEquals("https://podcasts.apple.com/us/podcast/tidepool-radio/id1500000001", show.shareLink)
-        assertTrue((page.summaries[0].items[1] as AlbumItem).explicit)
+        assertTrue((page.summaries[1].items.single() as AlbumItem).explicit)
 
-        val episode = page.summaries[1].items.first() as SongItem
+        val episode = page.summaries[2].items.first() as SongItem
         assertEquals(kelp, episode.id)
         assertEquals("Kelp Forests at Night", episode.title)
         assertEquals("Tidepool Radio", episode.artists.single().name)
@@ -69,7 +70,9 @@ class PodcastsModuleTest {
         assertTrue(module.search("tidepool", SearchFilter.FILTER_ALBUM).items.all { it is AlbumItem })
         val author = module.search("harbor", SearchFilter.FILTER_ARTIST).items.single() as ArtistItem
         assertEquals("podartist_900100", author.id)
-        assertTrue(module.search("tidepool", SearchFilter.FILTER_COMMUNITY_PLAYLIST).items.isEmpty())
+        // no chip leaves the page empty: the two playlist chips list the podcasts too
+        assertTrue(module.search("tidepool", SearchFilter.FILTER_COMMUNITY_PLAYLIST).items.all { it is AlbumItem })
+        assertEquals(2, module.search("tidepool", SearchFilter.FILTER_FEATURED_PLAYLIST).items.size)
         assertTrue(module.search("   ", SearchFilter.FILTER_SONG).items.isEmpty())
     }
 
@@ -128,7 +131,7 @@ class PodcastsModuleTest {
     fun aLinkPastedIntoSearchFindsItsShow() = runBlocking {
         val (module, _) = module()
         val byFeed = module.searchSummary("https://feeds.example/tidepool.xml")
-        assertEquals(listOf("Shows", "Episodes"), byFeed.summaries.map { it.title })
+        assertEquals(listOf("Podcasts", "Episodes"), byFeed.summaries.map { it.title })
         assertEquals("Tidepool Radio", byFeed.summaries[0].items.single().title)
         assertEquals(4, byFeed.summaries[1].items.size)
 

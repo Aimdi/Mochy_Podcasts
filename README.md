@@ -6,7 +6,7 @@ Search for shows, browse the charts, follow the ones you like and play their epi
 
 ## What you get
 
-- **Search** for shows, episodes and publishers. Matching shows appear while you type, and a show's link pasted into the search box opens that show.
+- **Search** for shows, episodes and publishers. Results come in a **Podcasts** section and an **Episodes** section. Matching shows appear while you type, and a show's link pasted into the search box opens that show.
 - **Home** with new episodes from the shows you follow, your shows, the top podcasts in your country and a few shelves by topic.
 - **Explore** with charts and 19 topics (News, Comedy, True Crime, ...).
 - **Follow with one tap** from a show's page (see below).
@@ -54,6 +54,7 @@ The pack runs in Mochy's sandbox for community packs. It cannot touch files, and
 - Mochy caps a single download at 10 MB. For shows with an enormous feed the pack loads the first 8 MB, and if that fails it falls back to the latest 200 episodes from Apple.
 - Podcasts replace the music catalog while the pack is on top (see Install). Mochy has no way yet to show two catalogs side by side.
 - Video-only episodes are skipped.
+- The chips above the search results (Music, Artist, Album, ...) belong to Mochy and a pack cannot rename them or add one. With this pack, **Music** lists episodes, **Artist** lists publishers, and **Album**, **Playlist** and **Featured** list podcasts.
 
 ## Build it yourself
 

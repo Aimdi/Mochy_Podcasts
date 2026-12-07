@@ -192,8 +192,8 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
             val latest = runCatching { loadFeed(show.key) }.getOrNull()?.episodes.orEmpty().take(10)
             return@io SearchSummaryPage(
                 listOfNotNull(
-                    SearchSummary("Shows", listOf(albumOf(show))),
-                    latest.takeIf { it.isNotEmpty() }?.let { SearchSummary("Episodes", it.map { episode -> songOf(episode, show) }) },
+                    SearchSummary(SectionShows, listOf(albumOf(show))),
+                    latest.takeIf { it.isNotEmpty() }?.let { SearchSummary(SectionEpisodes, it.map { episode -> songOf(episode, show) }) },
                 ),
             )
         }
@@ -202,10 +202,16 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
             val b = async(Dispatchers.IO) { searchEpisodes(text, 25) }
             a.await() to b.await()
         }
+        // mochy always heads the first section "Exact matches", whatever it's called here. so the shows named like what
+        // was typed go there, and every other show sits under a heading of its own that does say Podcasts
+        val words = text.lowercase()
+        val exact = foundShows.filter { it.title.lowercase().startsWith(words) }.take(ExactMatches).ifEmpty { foundShows.take(1) }
+        val others = foundShows - exact.toSet()
         SearchSummaryPage(
             listOfNotNull(
-                foundShows.takeIf { it.isNotEmpty() }?.let { SearchSummary("Shows", it.map(::albumOf)) },
-                foundEpisodes.takeIf { it.isNotEmpty() }?.let { SearchSummary("Episodes", it.map { (show, episode) -> songOf(episode, show) }) },
+                exact.takeIf { it.isNotEmpty() }?.let { SearchSummary(SectionShows, it.map(::albumOf)) },
+                others.takeIf { it.isNotEmpty() }?.let { SearchSummary(SectionShows, it.map(::albumOf)) },
+                foundEpisodes.takeIf { it.isNotEmpty() }?.let { SearchSummary(SectionEpisodes, it.map { (show, episode) -> songOf(episode, show) }) },
             ),
         )
     }
@@ -217,7 +223,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
             val show = showAt(text).getOrNull() ?: return@io SearchResult()
             return@io SearchResult(
                 when (filter.value) {
-                    SearchFilter.FILTER_ALBUM.value -> listOf(albumOf(show))
+                    SearchFilter.FILTER_ALBUM.value, SearchFilter.FILTER_FEATURED_PLAYLIST.value, SearchFilter.FILTER_COMMUNITY_PLAYLIST.value -> listOf(albumOf(show))
                     SearchFilter.FILTER_SONG.value -> runCatching { loadFeed(show.key) }.getOrNull()?.episodes.orEmpty().take(50).map { songOf(it, show) }
                     else -> emptyList()
                 },
@@ -226,8 +232,9 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         val items: List<CatalogItem> = when (filter.value) {
             SearchFilter.FILTER_ALBUM.value -> searchShows(text, 50).map(::albumOf)
             SearchFilter.FILTER_ARTIST.value -> searchAuthors(text).map { ArtistItem(id = Ids.ArtistPrefix + it.id, title = it.name, channelId = Ids.ArtistPrefix + it.id) }
-            // a podcast has no playlists of its own
-            SearchFilter.FILTER_FEATURED_PLAYLIST.value, SearchFilter.FILTER_COMMUNITY_PLAYLIST.value -> emptyList()
+            // mochy's chips are made for music and a pack can't rename them. a podcast has no playlists, so rather than
+            // an empty page those two chips list the shows as well
+            SearchFilter.FILTER_FEATURED_PLAYLIST.value, SearchFilter.FILTER_COMMUNITY_PLAYLIST.value -> searchShows(text, 50).map(::albumOf)
             else -> searchEpisodes(text, 50).map { (show, episode) -> songOf(episode, show) }
         }
         SearchResult(items)
@@ -854,7 +861,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.1.0"
+        const val Version = "1.1.1"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -879,6 +886,9 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         private const val SuggestionsAtHand = 4
         private const val SuggestionQueries = 5
         private const val FullSearchShows = 20
+        private const val ExactMatches = 3
+        private const val SectionShows = "Podcasts"
+        private const val SectionEpisodes = "Episodes"
         private val LooksLikeHost = Regex("^[^/\\s]+\\.[A-Za-z]{2,}(/|$)")
         private const val ChartSize = 50
         private const val ShelfSize = 20
