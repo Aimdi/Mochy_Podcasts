@@ -37,6 +37,9 @@ internal object Text {
         return text.take(maxChars).takeIf { it.isNotBlank() }
     }
 
+    /** the same link over https */
+    fun https(url: String): String = if (url.startsWith("http://", ignoreCase = true)) "https://" + url.substring(7) else url
+
     fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     /** "1:02:03", "62:03" or plain seconds, as feeds write a length */
@@ -135,6 +138,20 @@ internal object Text {
         val link = url?.trim()?.takeIf { it.startsWith("http") } ?: return null
         return if ("mzstatic.com" in link) ArtworkSize.replace(link, "/${size}x${size}bb.jpg") else link
     }
+}
+
+/** how an episode's day reads in a list, and the same day as a sortable stamp */
+internal object Days {
+    /** "7 Dec" for this year, "7 Dec 2024" for any other */
+    fun label(ms: Long, locale: java.util.Locale, nowMs: Long): String {
+        val zone = java.util.TimeZone.getDefault()
+        val year = java.text.SimpleDateFormat("yyyy", java.util.Locale.ROOT).apply { timeZone = zone }
+        val pattern = if (year.format(java.util.Date(ms)) == year.format(java.util.Date(nowMs))) "d MMM" else "d MMM yyyy"
+        return java.text.SimpleDateFormat(pattern, locale).apply { timeZone = zone }.format(java.util.Date(ms))
+    }
+
+    fun stamp(ms: Long): String =
+        java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.ROOT).apply { timeZone = java.util.TimeZone.getDefault() }.format(java.util.Date(ms))
 }
 
 /** a small cache that drops what's old and what hasn't been asked for in a while */

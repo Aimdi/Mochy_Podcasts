@@ -31,7 +31,7 @@ class BridgeTest {
         assertEquals(PodcastsModule.Version, module.info.version)
         assertEquals(setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource), module.adds)
         assertTrue(module.supportsCatalog)
-        assertEquals(listOf("country", "episodes", "order"), module.fields.map { it.id })
+        assertEquals(listOf("country", "episodes", "order", "days"), module.fields.map { it.id })
         assertEquals("Shows you follow", module.itemsLabel)
         assertEquals(null, module.signIn)
         module.close()
@@ -51,7 +51,7 @@ class BridgeTest {
         val episode = page.songs.last()
 
         val stream = module.resolveAudioStream(episode.id)!!
-        assertEquals("https://cdn.example/tidepool/1.mp3", stream.streamUrl)
+        assertEquals("https://cdn.example/tidepool/1.mp3?from=mochy", stream.streamUrl)
 
         val next = module.next(WatchEndpoint(videoId = episode.id))!!
         assertEquals(4, next.items.size)

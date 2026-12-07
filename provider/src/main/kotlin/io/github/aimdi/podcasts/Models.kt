@@ -18,6 +18,8 @@ internal data class Show(
     val description: String? = null,
     val explicit: Boolean = false,
     val link: String? = null,
+    /** one of apple's top-level podcast genres, when the directory said which */
+    val genreId: Int? = null,
 ) {
     val itunesId: Long? get() = if (key.startsWith("i")) key.drop(1).toLongOrNull() else null
     val albumId: String get() = Ids.ShowPrefix + key
@@ -44,6 +46,24 @@ internal object Ids {
     const val ShowPrefix = "pod_"
     const val ArtistPrefix = "podartist_"
     const val GenrePrefix = "podgenre_"
+
+    // mochy only shows a line of "artists" under a song, so that line is where the show's name and the episode's day go.
+    // each needs an id of its own: without one mochy files it as an artist typed in by hand and lists it in the library
+    const val ShowArtistPrefix = "podshow_"
+    const val DayArtistPrefix = "podday_"
+    const val RelatedPrefix = "podrel_"
+
+    fun showArtist(showKey: String): String = ShowArtistPrefix + showKey
+
+    /** [stamp] is the day as yyyymmdd: one "artist" per show and day, since mochy keeps one name per id */
+    fun dayArtist(showKey: String, stamp: String): String = "$DayArtistPrefix${stamp}_$showKey"
+
+    /** the show behind either of those two ids */
+    fun showKeyOfArtist(artistId: String): String? = when {
+        artistId.startsWith(ShowArtistPrefix) -> artistId.removePrefix(ShowArtistPrefix)
+        artistId.startsWith(DayArtistPrefix) -> artistId.removePrefix(DayArtistPrefix).substringAfter('_', "")
+        else -> null
+    }?.takeIf { it.length > 1 }
 
     // mochy only tells a source module the id of a song when it's 11 letters, digits, - or _ (the shape of a
     // youtube id), so an episode's id is exactly that: 5 for its show and 6 for the episode itself

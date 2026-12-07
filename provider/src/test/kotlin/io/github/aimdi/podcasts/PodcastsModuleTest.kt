@@ -56,7 +56,9 @@ class PodcastsModuleTest {
         val episode = page.summaries[2].items.first() as SongItem
         assertEquals(kelp, episode.id)
         assertEquals("Kelp Forests at Night", episode.title)
-        assertEquals("Tidepool Radio", episode.artists.single().name)
+        // among episodes of many shows, the line under the title names the show and then the day
+        assertEquals(listOf("Tidepool Radio", "3 Jun 2025"), episode.artists.map { it.name })
+        assertEquals(listOf("podshow_i1500000001", "podday_20250603_i1500000001"), episode.artists.map { it.id })
         assertEquals(FakeHost.ShowAlbum, episode.album!!.id)
         assertEquals(3723, episode.duration)
         assertTrue(episode.explicit)
@@ -192,7 +194,7 @@ class PodcastsModuleTest {
         val (module, _) = module()
         val page = module.artist("podartist_900100")!!
         assertEquals("Harbor Audio", page.artist.title)
-        assertEquals("Shows", page.sections.single().title)
+        assertEquals("Podcasts", page.sections.single().title)
         assertEquals(FakeHost.ShowAlbum, (page.sections.single().items.single() as AlbumItem).browseId)
     }
 
@@ -219,7 +221,7 @@ class PodcastsModuleTest {
         // a new module with nothing in memory, only what mochy kept for it
         val (second, host) = module(FakeHost.withDirectory(saved))
         val stream = second.resolveAudioStream(lowTide)!!
-        assertEquals("https://cdn.example/tidepool/1.mp3", stream.streamUrl)
+        assertEquals("https://cdn.example/tidepool/1.mp3?from=mochy", stream.streamUrl)
         assertEquals("Tidepool Radio", stream.author)
         assertTrue(host.asked.contains(FakeHost.Feed))
     }
@@ -240,7 +242,7 @@ class PodcastsModuleTest {
         val bonus = (first.search("bonus", SearchFilter.FILTER_SONG).items[1] as SongItem).id
 
         val (second, _) = module(FakeHost.withDirectory(saved))
-        assertEquals("https://cdn.example/tidepool/bonus.m4a", second.resolveAudioStream(bonus)!!.streamUrl)
+        assertEquals("https://cdn.example/tidepool/bonus.m4a?from=mochy", second.resolveAudioStream(bonus)!!.streamUrl)
     }
 
     @Test
@@ -277,8 +279,15 @@ class PodcastsModuleTest {
         assertEquals(listOf("Low Tide", "Barnacles & Other Roommates", "The Limpet's Commute", "Kelp Forests at Night"), next.items.map { it.title })
         assertEquals(0, next.currentIndex)
         assertEquals("Tidepool Radio", next.title)
-        // the newest episode has nothing after it
-        assertEquals(listOf("Kelp Forests at Night"), module.next(WatchEndpoint(videoId = kelp))!!.items.map { it.title })
+        assertEquals(WatchEndpoint(videoId = lowTide), next.endpoint)
+        // in the player the line under the title is the day, the show's name is the album next to it
+        assertEquals(listOf("13 May 2025"), next.items.first().artists.map { it.name })
+        assertEquals("Tidepool Radio", next.items.first().album!!.name)
+        // nothing came out after the newest episode and no other show is followed, so it goes on with the older ones
+        assertEquals(
+            listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"),
+            module.next(WatchEndpoint(videoId = kelp))!!.items.map { it.title },
+        )
         assertNull(module.next(WatchEndpoint(videoId = "eVli-tstM5E")))
         assertEquals(4, module.next(WatchEndpoint(playlistId = FakeHost.ShowAlbum))!!.items.size)
     }
@@ -339,18 +348,106 @@ class PodcastsModuleTest {
         assertTrue(host.asked.isEmpty())
     }
 
+    // ---- what mochy shows of an episode, and where a tap on it leads ----
+
+    @Test
+    fun aShowsOwnListSaysWhenEachEpisodeCameOut() = runBlocking {
+        val (module, _) = module()
+        val page = module.album(FakeHost.ShowAlbum)!!
+        assertEquals(listOf("3 Jun 2025"), page.songs.first().artists.map { it.name })
+        assertEquals("Tidepool Radio", page.songs.first().album!!.name)
+        // two episodes of one show never share a day's id, or mochy would give both the same name
+        assertEquals(page.songs.size, page.songs.map { it.artists.single().id }.distinct().size)
+        assertFalse(page.description.isNullOrBlank())
+        // the shows listed with it are other ones from the chart of its genre
+        assertTrue(page.releasesForYou.isNotEmpty())
+        assertTrue(page.releasesForYou.none { it.browseId == FakeHost.ShowAlbum })
+
+        // with dates turned off the line is the show's name again
+        module.onFields(mapOf("days" to "false"))
+        assertEquals(listOf("Tidepool Radio"), module.album(FakeHost.ShowAlbum)!!.songs.first().artists.map { it.name })
+    }
+
+    @Test
+    fun aShowWithNothingToSayAboutItselfStillHasALine() = runBlocking {
+        val host = FakeHost()
+        host.on("https://bare.example/feed.xml") {
+            HttpResponse(
+                200,
+                """<rss version="2.0"><channel><title>Bare</title><item><title>One</title><guid>1</guid>
+                   <enclosure url="http://cdn.example/one.mp3" type="audio/mpeg"/></item></channel></rss>""".toByteArray(),
+            )
+        }
+        val (module, _) = module(host)
+        // the feed was given with plain http, which mochy doesn't open: it's asked for over https
+        assertEquals(ItemsAdded.Added(listOf("Bare")), module.addLink("http://bare.example/feed.xml"))
+        assertEquals("https://bare.example/feed.xml", host.asked.first())
+        val page = module.album("pod_" + module.items.single().id)!!
+        assertEquals("Podcast", page.description)
+        // and so is the episode itself
+        assertEquals("https://cdn.example/one.mp3?from=mochy", module.resolveAudioStream(page.songs.single().id)!!.streamUrl)
+    }
+
+    @Test
+    fun tappingTheLineUnderAnEpisodeOpensItsShow() = runBlocking {
+        val (module, _) = module()
+        val song = module.album(FakeHost.ShowAlbum)!!.songs.first()
+        val day = song.artists.single().id!!
+        val page = module.artist(day)!!
+        assertEquals("Tidepool Radio", page.artist.title)
+        assertEquals(day, page.artist.id)
+        assertEquals(listOf("Latest episodes", "Podcasts"), page.sections.map { it.title })
+        assertEquals(song.id, page.sections[0].items.first().id)
+        assertEquals(FakeHost.ShowAlbum, (page.sections[1].items.first() as AlbumItem).browseId)
+        assertEquals(false, page.subscribed)
+
+        // following from that page follows the show
+        val channel = module.channelId(day)!!
+        assertEquals("podshow_i1500000001", channel)
+        assertTrue(module.subscribeChannel(channel, true))
+        assertEquals(listOf("Tidepool Radio"), module.items.map { it.name })
+        assertEquals(true, module.artist(channel)!!.subscribed)
+        assertTrue(module.subscribeChannel(channel, false))
+        assertTrue(module.items.isEmpty())
+        assertFalse(module.subscribeChannel("podartist_900100", true))
+    }
+
+    @Test
+    fun whatIsRelatedToAnEpisodeIsMoreOfItsShow() = runBlocking {
+        val (module, _) = module()
+        module.album(FakeHost.ShowAlbum)
+        val next = module.next(WatchEndpoint(videoId = kelp))!!
+        val related = module.related(next.relatedEndpoint!!)!!
+        assertEquals(3, related.songs.size)
+        assertTrue(related.songs.none { it.id == kelp })
+        assertEquals("Tidepool Radio", related.songs.first().artists.first().name)
+        assertTrue(related.albums.isNotEmpty())
+        assertNull(module.related(com.mochyy.mochymusic.module.catalog.BrowseEndpoint("MPREb_whatever")))
+    }
+
+    @Test
+    fun theWordsFollowMochysLanguage() = runBlocking {
+        val (module, _) = module()
+        module.configureSession(CatalogSessionConfig(locale = CatalogLocale("DE", "de")))
+        val home = module.home()
+        assertEquals("Top-Podcasts", home.sections.first().title)
+        assertEquals("Nachrichten", home.sections[1].title)
+        assertEquals("Folgen", module.searchSummary("tidepool").summaries.last().title)
+    }
+
     // ---- home ----
 
     @Test
     fun homeIsChartsAndGenres() = runBlocking {
         val (module, host) = module()
         val home = module.home()
-        assertEquals(listOf("Top shows", "News", "Comedy", "True Crime", "Technology", "Society & Culture"), home.sections.map { it.title })
+        assertEquals(listOf("Top shows", "News", "Comedy", "True Crime", "Technology", "Society & Culture"), home.sections.take(6).map { it.title })
         assertTrue(home.sections.all { section -> section.items.all { it is AlbumItem } })
         // a chart of one show comes in another shape
         assertEquals(listOf("The Morning Ferry"), home.sections[1].items.map { it.title })
         assertEquals("podgenre_1489", home.sections[1].endpoint!!.browseId)
-        assertEquals(AppleDirectory.Genres.map { it.name }, home.chips!!.map { it.title })
+        // mochy never draws chips, so none are sent
+        assertNull(home.chips)
 
         val asked = host.asked.size
         module.home()
@@ -359,20 +456,38 @@ class PodcastsModuleTest {
     }
 
     @Test
-    fun aGenreChipShowsThatGenresChart() = runBlocking {
-        val (module, host) = module()
-        val chip = module.home().chips!!.first { it.title == "Comedy" }
-        val page = module.home(params = chip.endpoint!!.params)
-        assertEquals(listOf("Top in Comedy"), page.sections.map { it.title })
-        assertTrue(host.asked.any { it.endsWith("/us/rss/toppodcasts/limit=50/genre=1303/json") })
+    fun homeStartsWithWhatIsNewInYourShows() = runBlocking {
+        val (module, _) = module()
+        module.addLink("tidepool")
+        var time = Text.dateMillis("Thu, 05 Jun 2025 09:00:00 GMT")!!
+        module.now = { time }
+        val home = module.home()
+        assertEquals(listOf("New episodes", "Your shows", "Top shows"), home.sections.take(3).map { it.title })
+        // up to three of a show's episodes from the last month, newest first
+        assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates"), home.sections[0].items.map { it.title })
+        assertEquals(listOf("Tidepool Radio", "3 Jun"), (home.sections[0].items.first() as SongItem).artists.map { it.name })
+        assertTrue(home.sections[1].isSpeedDial)
+        // the genre of a show you follow gets its shelf before the usual ones
+        assertEquals("Science", home.sections[3].title)
 
+        // after a quiet year the row still says where the show stands
+        time += 400L * 24 * 3600 * 1000
+        module.trimMemory()
+        assertEquals(listOf("Kelp Forests at Night"), module.home().sections[0].items.map { it.title })
+    }
+
+    @Test
+    fun aGenreOpensItsChart() = runBlocking {
+        val (module, host) = module()
         val browsed = module.browse("podgenre_1303", null)
+        assertTrue(host.asked.any { it.endsWith("/us/rss/toppodcasts/limit=50/genre=1303/json") })
         assertEquals("Comedy", browsed.title)
         assertEquals(3, browsed.items.single().items.size)
         assertTrue(module.browse("FEmusic_moods_and_genres_category", null).items.isEmpty())
         assertEquals(AppleDirectory.Genres.size, module.moodAndGenres().single().items.size)
         assertEquals(3, module.explore().newReleaseAlbums.size)
-        assertEquals("Top shows", module.charts().sections.single().title)
+        // mochy would turn a chart into a row of publishers' names called "All-time hits"
+        assertTrue(module.charts().sections.isEmpty())
     }
 
     @Test
@@ -515,7 +630,7 @@ class PodcastsModuleTest {
         assertTrue(spec.contains("\"entryClass\": \"${PodcastsModule::class.java.name}\""))
         assertEquals(setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource), module.adds)
         assertTrue(Regex("^[a-z0-9][a-z0-9._-]{0,63}$").matches(module.info.id))
-        assertEquals(setOf("country", "episodes", "order"), module.fields.map { it.id }.toSet())
-        module.fields.forEach { field -> assertTrue(field.id, field.options.any { it.id == field.default }) }
+        assertEquals(setOf("country", "episodes", "order", "days"), module.fields.map { it.id }.toSet())
+        module.fields.forEach { field -> assertTrue(field.id, field.options.isEmpty() || field.options.any { it.id == field.default }) }
     }
 }

@@ -41,6 +41,7 @@ import com.mochyy.mochymusic.module.catalog.HomePage
 import com.mochyy.mochymusic.module.catalog.MediaInfo
 import com.mochyy.mochymusic.module.catalog.MoodAndGenres
 import com.mochyy.mochymusic.module.catalog.NextResult
+import com.mochyy.mochymusic.module.catalog.RelatedPage
 import com.mochyy.mochymusic.module.catalog.SearchFilter
 import com.mochyy.mochymusic.module.catalog.SearchResult
 import com.mochyy.mochymusic.module.catalog.SearchSuggestions
@@ -98,8 +99,10 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     @Volatile private var region = "us"
     @Volatile private var offline = false
     @Volatile private var countryPick = Auto
-    @Volatile private var episodeLimit = 300
+    @Volatile private var episodeLimit = 100
     @Volatile private var oldestFirst = false
+    @Volatile private var showDays = true
+    @Volatile private var words = Words.of("en")
 
     // ---- the module itself ----
 
@@ -123,13 +126,14 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
             label = "Episodes per show",
             kind = FieldKind.Select,
             options = listOf(
-                StreamOption("100", "100", "Opens fastest"),
-                StreamOption("300", "300", ""),
+                StreamOption("50", "50", "Opens fastest"),
+                StreamOption("100", "100", ""),
+                StreamOption("300", "300", "Mochy takes a moment to open a show this long"),
                 StreamOption("1000", "1000", ""),
                 StreamOption("all", "All of them", "Shows with thousands of episodes take a moment to open"),
             ),
-            default = "300",
-            description = "How many episodes a show's page lists",
+            default = "100",
+            description = "How many episodes a show's page lists. Mochy rewrites the whole list each time a show is opened, so shorter is quicker",
         ),
         ModuleField(
             id = FieldOrder,
@@ -140,6 +144,13 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
                 StreamOption("oldest", "Oldest first", "For stories you listen to from the start"),
             ),
             default = "newest",
+        ),
+        ModuleField(
+            id = FieldDays,
+            label = "Show each episode's date",
+            kind = FieldKind.Toggle,
+            default = "true",
+            description = "Mochy has no line for a date, so it goes where a song's artist is shown. Turn this off if you scrobble what you play",
         ),
     )
 
@@ -152,13 +163,15 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         }
         episodeLimit = when (val pick = values[FieldLimit]?.trim()?.lowercase()) {
             "all" -> Int.MAX_VALUE
-            else -> pick?.toIntOrNull()?.coerceIn(10, 5000) ?: 300
+            else -> pick?.toIntOrNull()?.coerceIn(10, 5000) ?: 100
         }
         oldestFirst = values[FieldOrder]?.trim()?.lowercase() == "oldest"
+        showDays = values[FieldDays]?.trim()?.lowercase() != "false"
     }
 
     override fun configureSession(config: CatalogSessionConfig) {
         offline = config.offline
+        words = Words.of(config.locale.hl)
         val gl = config.locale.gl.trim().lowercase().takeIf { CountryCode.matches(it) } ?: "us"
         if (gl != region) {
             region = gl
@@ -192,8 +205,8 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
             val latest = runCatching { loadFeed(show.key) }.getOrNull()?.episodes.orEmpty().take(10)
             return@io SearchSummaryPage(
                 listOfNotNull(
-                    SearchSummary(SectionShows, listOf(albumOf(show))),
-                    latest.takeIf { it.isNotEmpty() }?.let { SearchSummary(SectionEpisodes, it.map { episode -> songOf(episode, show) }) },
+                    SearchSummary(words.podcasts, listOf(albumOf(show))),
+                    latest.takeIf { it.isNotEmpty() }?.let { SearchSummary(words.episodes, it.map { episode -> songOf(episode, show) }) },
                 ),
             )
         }
@@ -204,14 +217,14 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         }
         // mochy always heads the first section "Exact matches", whatever it's called here. so the shows named like what
         // was typed go there, and every other show sits under a heading of its own that does say Podcasts
-        val words = text.lowercase()
-        val exact = foundShows.filter { it.title.lowercase().startsWith(words) }.take(ExactMatches).ifEmpty { foundShows.take(1) }
+        val typed = text.lowercase()
+        val exact = foundShows.filter { it.title.lowercase().startsWith(typed) }.take(ExactMatches).ifEmpty { foundShows.take(1) }
         val others = foundShows - exact.toSet()
         SearchSummaryPage(
             listOfNotNull(
-                exact.takeIf { it.isNotEmpty() }?.let { SearchSummary(SectionShows, it.map(::albumOf)) },
-                others.takeIf { it.isNotEmpty() }?.let { SearchSummary(SectionShows, it.map(::albumOf)) },
-                foundEpisodes.takeIf { it.isNotEmpty() }?.let { SearchSummary(SectionEpisodes, it.map { (show, episode) -> songOf(episode, show) }) },
+                exact.takeIf { it.isNotEmpty() }?.let { SearchSummary(words.podcasts, it.map(::albumOf)) },
+                others.takeIf { it.isNotEmpty() }?.let { SearchSummary(words.podcasts, it.map(::albumOf)) },
+                foundEpisodes.takeIf { it.isNotEmpty() }?.let { SearchSummary(words.episodes, it.map { (show, episode) -> songOf(episode, show) }) },
             ),
         )
     }
@@ -330,55 +343,61 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
 
     // ---- home, charts and genres ----
 
+    /**
+     * Mochy puts rows of its own first, then the first row from here, then the rest. So the first one is the one that
+     * matters most: what's new in the shows you follow, or the chart for someone who follows nothing yet.
+     */
     override suspend fun home(continuation: String?, params: String?): HomePage = io {
         if (continuation != null) return@io HomePage()
-        val chips = AppleDirectory.Genres.map { genre ->
-            HomePage.Chip(
-                title = genre.name,
-                endpoint = BrowseEndpoint(browseId = HomeId, params = GenreParam + genre.id),
-                deselectEndPoint = BrowseEndpoint(browseId = HomeId),
-            )
-        }
-        val picked = params?.removePrefix(GenreParam)?.toIntOrNull()?.let { id -> AppleDirectory.Genres.firstOrNull { it.id == id } }
-        if (picked != null) {
-            val top = topShows(picked.id)
-            return@io HomePage(chips, listOfNotNull(shelf("Top in ${picked.name}", top, picked)))
-        }
-
         val followed = subscriptions
         coroutineScope {
             val latest = async(Dispatchers.IO) { latestFromFollowed(followed) }
             val overall = async(Dispatchers.IO) { topShows(null) }
-            val byGenre = HomeGenres.map { genre -> async(Dispatchers.IO) { genre to topShows(genre.id) } }
+            val byGenre = homeGenres(followed).map { genre -> async(Dispatchers.IO) { genre to topShows(genre.id) } }
             val sections = ArrayList<HomePage.Section>()
             latest.await().takeIf { it.isNotEmpty() }?.let { songs ->
-                sections += HomePage.Section(title = "New episodes", label = "From shows you follow", thumbnail = songs.first().thumbnail, items = songs)
+                sections += HomePage.Section(title = words.newEpisodes, label = words.fromYourShows, thumbnail = songs.first().thumbnail, items = songs)
             }
             if (followed.isNotEmpty()) {
-                sections += HomePage.Section(title = "Your shows", items = followed.map { albumOf(shows.get(it.key) ?: it) })
+                // mochy's own look keeps this one behind the big card at the top of home, its other looks show it as a row
+                sections += HomePage.Section(title = words.yourShows, items = followed.map { albumOf(shows.get(it.key) ?: it) }, isSpeedDial = true)
             }
-            shelf("Top shows", overall.await(), null)?.let { sections += it }
-            byGenre.awaitAll().forEach { (genre, top) -> shelf(genre.name, top, genre)?.let { sections += it } }
-            HomePage(chips, sections)
+            shelf(words.topShows, overall.await(), null)?.let { sections += it }
+            byGenre.awaitAll().forEach { (genre, top) -> shelf(words.genre(genre), top, genre)?.let { sections += it } }
+            HomePage(sections = sections)
         }
+    }
+
+    // the genres of the shows you follow come first, then the ones most people listen to
+    private fun homeGenres(followed: List<Show>): List<Genre> {
+        val yours = followed.mapNotNull { (shows.get(it.key) ?: it).genreId }.groupingBy { it }.eachCount()
+            .entries.sortedByDescending { it.value }.mapNotNull { (id, _) -> AppleDirectory.Genres.firstOrNull { it.id == id } }
+        return (yours + HomeGenres).distinct().take(HomeGenreShelves)
     }
 
     private fun shelf(title: String, top: List<Show>, genre: Genre?): HomePage.Section? {
         if (top.isEmpty()) return null
         return HomePage.Section(
             title = title,
-            label = if (genre == null) "Podcasts" else "Top podcasts",
+            label = if (genre == null) words.podcasts else words.topShows,
             endpoint = genre?.let { BrowseEndpoint(browseId = Ids.GenrePrefix + it.id) },
             items = top.take(ShelfSize).map(::albumOf),
         )
     }
 
-    // the newest episode of each followed show, newest first
+    // what came out lately in the shows you follow, newest first, and never one show filling the whole row
     private suspend fun latestFromFollowed(followed: List<Show>): List<SongItem> = coroutineScope {
-        followed.take(MaxFollowedOnHome).map { show ->
-            async(Dispatchers.IO) { runCatching { loadFeed(show.key) }.getOrNull()?.let { feed -> feed.episodes.firstOrNull()?.let { feed.show to it } } }
+        val loaded = followed.take(MaxFollowedOnHome).map { show ->
+            async(Dispatchers.IO) { runCatching { loadFeed(show.key) }.getOrNull() }
         }.awaitAll().filterNotNull()
-            .sortedByDescending { (_, episode) -> episode.publishedMs ?: 0L }
+        val since = now() - NewEpisodeDays * 24 * Hour
+        val recent = loaded.flatMap { feed ->
+            feed.episodes.take(PerShowOnHome).filter { (it.publishedMs ?: 0L) >= since }.map { feed.show to it }
+        }
+        // a quiet month still shows where each show stands
+        val picked = recent.ifEmpty { loaded.mapNotNull { feed -> feed.episodes.firstOrNull()?.let { feed.show to it } } }
+        picked.sortedByDescending { (_, episode) -> episode.publishedMs ?: 0L }
+            .take(NewEpisodesOnHome)
             .map { (show, episode) -> songOf(episode, show) }
     }
 
@@ -388,29 +407,31 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         return directory.topShows(country, genreId, ChartSize).onEach(::note).also { if (it.isNotEmpty()) charts.put(key, it) }
     }
 
+    // shows a listener of this one might like: the chart of its genre, or the overall one when its genre isn't known
+    private fun similarTo(show: Show): List<Show> =
+        runCatching { topShows(show.genreId) }.getOrDefault(emptyList()).filter { it.key != show.key }.take(SimilarShows)
+
     override suspend fun explore(): ExplorePage = io {
         ExplorePage(newReleaseAlbums = topShows(null).take(ShelfSize).map(::albumOf), moodAndGenres = genreItems())
     }
 
     override suspend fun newReleaseAlbums(): List<AlbumItem> = io { topShows(null).map(::albumOf) }
 
-    override suspend fun charts(continuation: String?): ChartsPage = io {
-        if (continuation != null) return@io ChartsPage()
-        val top = topShows(null).map(::albumOf)
-        ChartsPage(if (top.isEmpty()) emptyList() else listOf(ChartsPage.ChartSection("Top shows", top, ChartsPage.ChartType.TOP)))
-    }
+    // mochy turns the chart into a row called "All-time hits" that shows each card's artist instead of its title.
+    // for shows that is a row of publishers' names under the wrong heading, and Home lists the top shows anyway
+    override suspend fun charts(continuation: String?): ChartsPage = ChartsPage()
 
-    override suspend fun moodAndGenres(): List<MoodAndGenres> = listOf(MoodAndGenres("Podcast genres", genreItems()))
+    override suspend fun moodAndGenres(): List<MoodAndGenres> = listOf(MoodAndGenres(words.genres, genreItems()))
 
     private fun genreItems() = AppleDirectory.Genres.map { genre ->
-        MoodAndGenres.Item(title = genre.name, stripeColor = genre.color, endpoint = BrowseEndpoint(browseId = Ids.GenrePrefix + genre.id))
+        MoodAndGenres.Item(title = words.genre(genre), stripeColor = genre.color, endpoint = BrowseEndpoint(browseId = Ids.GenrePrefix + genre.id))
     }
 
     override suspend fun browse(browseId: String, params: String?): BrowseResult = io {
         val genre = browseId.removePrefix(Ids.GenrePrefix).toIntOrNull()?.let { id -> AppleDirectory.Genres.firstOrNull { it.id == id } }
             ?: return@io BrowseResult()
         val top = topShows(genre.id).map(::albumOf)
-        BrowseResult(genre.name, if (top.isEmpty()) emptyList() else listOf(BrowseResult.Item("Top shows", top)))
+        BrowseResult(words.genre(genre), if (top.isEmpty()) emptyList() else listOf(BrowseResult.Item(words.topShows, top)))
     }
 
     // ---- shows, their publishers and their episodes ----
@@ -418,18 +439,20 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     override suspend fun album(browseId: String, withSongs: Boolean): AlbumPage? = io {
         val key = Ids.showKeyOf(browseId) ?: return@io null
         val feed = loadFeed(key) ?: return@io null
-        val listed = listed(feed)
+        val show = feed.show
         AlbumPage(
-            album = albumOf(feed.show, Text.yearOf(feed.episodes.firstOrNull()?.publishedMs)),
-            songs = if (withSongs) listed.map { songOf(it, feed.show) } else emptyList(),
-            description = feed.show.description,
+            album = albumOf(show, Text.yearOf(feed.episodes.firstOrNull()?.publishedMs)),
+            songs = if (withSongs) listed(feed).map { songOf(it, show, inShow = true) } else emptyList(),
+            releasesForYou = if (withSongs) similarTo(show).map(::albumOf) else emptyList(),
+            // never empty: without a description mochy asks its music sources for one by name and keeps whatever comes back
+            description = about(show),
         )
     }
 
-    override suspend fun albumSongs(playlistId: String): List<SongItem> = io {
-        val feed = Ids.showKeyOf(playlistId)?.let(::loadFeed) ?: return@io emptyList()
-        listed(feed).map { songOf(it, feed.show) }
-    }
+    private fun about(show: Show): String =
+        show.description?.takeIf { it.isNotBlank() } ?: show.author.takeIf { it.isNotBlank() }?.let(words::by) ?: words.podcast
+
+    override suspend fun albumSongs(playlistId: String): List<SongItem> = io { albumSongsOf(playlistId) }
 
     // the episodes a show's page lists: only so many, in the order picked in the module's settings
     private fun listed(feed: Feed): List<Episode> {
@@ -437,18 +460,54 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         return if (oldestFirst) some.asReversed() else some
     }
 
+    /**
+     * Two kinds of "artist". A publisher, whose page lists their shows. And a show itself, which is what stands in the
+     * artist's place under each episode: tapping it there opens the show's newest episodes.
+     */
     override suspend fun artist(browseId: String): ArtistPage? = io {
+        Ids.showKeyOfArtist(browseId)?.let { key -> return@io showAsArtist(browseId, key) }
         val artistId = browseId.removePrefix(Ids.ArtistPrefix).toLongOrNull()?.takeIf { browseId.startsWith(Ids.ArtistPrefix) } ?: return@io null
         val (name, theirs) = directory.authorShows(artistId)
-        theirs.forEach(::note)
-        val title = name ?: theirs.firstOrNull()?.author?.takeIf { it.isNotBlank() } ?: return@io null
+        val noted = theirs.map(::note)
+        val title = name ?: noted.firstOrNull()?.author?.takeIf { it.isNotBlank() } ?: return@io null
         ArtistPage(
-            artist = ArtistItem(id = browseId, title = title, thumbnail = theirs.firstOrNull()?.image, channelId = browseId),
-            sections = if (theirs.isEmpty()) emptyList() else listOf(ArtistSection("Shows", theirs.map(::albumOf))),
+            artist = ArtistItem(id = browseId, title = title, thumbnail = noted.firstOrNull()?.image, channelId = browseId, externalShareUrl = noted.firstOrNull()?.link),
+            sections = if (noted.isEmpty()) emptyList() else listOf(ArtistSection(words.podcasts, noted.map(::albumOf))),
+            description = if (noted.isEmpty()) null else noted.joinToString(" · ") { it.title },
         )
     }
 
-    override suspend fun channelId(browseId: String): String? = browseId.takeIf { it.startsWith(Ids.ArtistPrefix) }
+    private fun showAsArtist(browseId: String, key: String): ArtistPage? {
+        val feed = loadFeed(key) ?: return null
+        val show = feed.show
+        val others = similarTo(show)
+        return ArtistPage(
+            artist = ArtistItem(
+                id = browseId,
+                title = show.title,
+                thumbnail = show.image,
+                channelId = Ids.showArtist(key),
+                externalShareUrl = show.link ?: show.feedUrl,
+            ),
+            sections = listOfNotNull(
+                ArtistSection(words.latestEpisodes, feed.episodes.take(ShowArtistEpisodes).map { songOf(it, show, inShow = true) }),
+                ArtistSection(words.podcasts, (listOf(show) + others).map(::albumOf)),
+            ),
+            description = about(show),
+            subscribed = subscriptions.any { it.key == key },
+        )
+    }
+
+    override suspend fun channelId(browseId: String): String? = when {
+        browseId.startsWith(Ids.ArtistPrefix) -> browseId
+        else -> Ids.showKeyOfArtist(browseId)?.let(Ids::showArtist)
+    }
+
+    /** following the show from the page that stands in for its artist */
+    override suspend fun subscribeChannel(channelId: String, subscribe: Boolean): Boolean {
+        val key = Ids.showKeyOfArtist(channelId) ?: return false
+        return likePlaylist(Ids.ShowPrefix + key, subscribe)
+    }
 
     override suspend fun mediaInfo(videoId: String): MediaInfo? = io {
         val (episode, show) = find(videoId) ?: return@io null
@@ -469,10 +528,14 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
 
     private fun albumSongsOf(playlistId: String): List<SongItem> {
         val feed = Ids.showKeyOf(playlistId)?.let(::loadFeed) ?: return emptyList()
-        return listed(feed).map { songOf(it, feed.show) }
+        return listed(feed).map { songOf(it, feed.show, inShow = true) }
     }
 
-    /** what plays after an episode: the ones that came out after it, in the order they came out */
+    /**
+     * What plays after an episode: the ones that came out after it, in the order they came out. After a show's newest
+     * episode it's the newest of the other shows you follow, and only then older episodes of the same show.
+     * Mochy asks this for every single episode it plays, so nothing here goes to the network except the show's own feed.
+     */
     override suspend fun next(endpoint: WatchEndpoint, continuation: String?): NextResult? = io {
         if (continuation != null) return@io NextResult(endpoint = endpoint)
         val id = endpoint.videoId
@@ -482,13 +545,45 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         }
         val (episode, show) = find(id) ?: return@io null
         val feed = runCatching { loadFeed(episode.showKey) }.getOrNull()
+        val itsShow = feed?.show ?: show
         val at = feed?.episodes?.indexOfFirst { it.id == id } ?: -1
-        val after = if (feed != null && at > 0) feed.episodes.subList(maxOf(0, at - UpNextSize), at).asReversed() else emptyList()
+        val newer = if (feed != null && at > 0) feed.episodes.subList(maxOf(0, at - UpNextSize), at).asReversed() else emptyList()
+        val after = newer.map { itsShow to it }.ifEmpty {
+            val elsewhere = newestElsewhere(itsShow.key)
+            val older = if (feed != null && at >= 0) feed.episodes.drop(at + 1).take(OlderUpNext) else emptyList()
+            elsewhere + older.map { itsShow to it }
+        }
         NextResult(
-            title = show.title,
-            items = (listOf(episode) + after).map { songOf(it, feed?.show ?: show) },
+            title = itsShow.title,
+            items = (listOf(itsShow to episode) + after).distinctBy { it.second.id }.map { (from, it) -> songOf(it, from, inShow = true) },
             currentIndex = 0,
+            relatedEndpoint = BrowseEndpoint(browseId = Ids.RelatedPrefix + id),
             endpoint = endpoint,
+        )
+    }
+
+    // the newest episode of each other followed show whose feed is already at hand, newest first
+    private fun newestElsewhere(exceptShow: String): List<Pair<Show, Episode>> =
+        subscriptions.asSequence().filter { it.key != exceptShow }
+            .mapNotNull { feeds.get(it.key) }
+            .mapNotNull { feed -> feed.episodes.firstOrNull()?.let { feed.show to it } }
+            .sortedByDescending { (_, episode) -> episode.publishedMs ?: 0L }
+            .take(UpNextSize).toList()
+
+    /**
+     * Mochy builds several of Home's rows ("because you listened to", its daily picks) and fills an endless queue from
+     * what's related to the episodes you played: more of that show, and the shows people who like it listen to too.
+     */
+    override suspend fun related(endpoint: BrowseEndpoint): RelatedPage? = io {
+        val id = endpoint.browseId.removePrefix(Ids.RelatedPrefix).takeIf { endpoint.browseId.startsWith(Ids.RelatedPrefix) } ?: return@io null
+        val (episode, show) = find(id) ?: return@io null
+        val feed = runCatching { loadFeed(episode.showKey) }.getOrNull()
+        val itsShow = feed?.show ?: show
+        val more = feed?.episodes.orEmpty().filter { it.id != id }.take(RelatedEpisodes).map { itsShow to it }
+        val elsewhere = newestElsewhere(itsShow.key).take(RelatedEpisodes)
+        RelatedPage(
+            songs = (more + elsewhere).map { (from, it) -> songOf(it, from) },
+            albums = similarTo(itsShow).map(::albumOf),
         )
     }
 
@@ -505,7 +600,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     ): BackendAudioStream? = io {
         val (episode, show) = find(videoId) ?: return@io null
         BackendAudioStream(
-            streamUrl = episode.audioUrl,
+            streamUrl = playable(episode.audioUrl, forDownloadToo = true),
             mimeType = episode.mimeType,
             durationSec = episode.durationSec,
             // an episode's link doesn't run out the way a signed one does
@@ -546,7 +641,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         report(DiagnosticStep(step, true, "${episode.title} · ${show.title}"))
         ResolveResult.Found(
             SourceStream(
-                url = episode.audioUrl,
+                url = playable(episode.audioUrl, forDownloadToo = false),
                 format = StreamFormat.Progressive,
                 sourceLabel = info.name,
                 qualityLabel = codec,
@@ -561,6 +656,16 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
                 codec = codec,
             ),
         )
+    }
+
+    /**
+     * An episode's link the way mochy's player can open it. Mochy refuses plain http, and nearly every podcast host
+     * answers https as well. And when saving a song for offline mochy adds "&range=…" to the link, which only gives a
+     * working link if there's a "?" in it already.
+     */
+    private fun playable(url: String, forDownloadToo: Boolean): String {
+        val secure = Text.https(url)
+        return if (forDownloadToo && '?' !in secure && '#' !in secure) "$secure?from=mochy" else secure
     }
 
     private fun isKnown(episodeId: String): Boolean =
@@ -622,7 +727,13 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         return feed
     }
 
+    // mochy doesn't open plain http links at all, so a feed listed with one is asked for over https first
     private fun download(url: String): ByteArray? {
+        val secure = Text.https(url)
+        return downloadFrom(secure) ?: if (secure != url) downloadFrom(url) else null
+    }
+
+    private fun downloadFrom(url: String): ByteArray? {
         if (offline) return null
         val h = host ?: return null
         val headers = mapOf("User-Agent" to UserAgent, "Accept" to "application/rss+xml, application/xml, text/xml, */*")
@@ -668,6 +779,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         description = fresh.description ?: old.description,
         explicit = fresh.explicit || old.explicit,
         link = fresh.link ?: old.link,
+        genreId = fresh.genreId ?: old.genreId,
     )
 
     /** writes down which show an episode id belongs to, the one thing that has to outlive a restart for an episode to play again */
@@ -699,18 +811,31 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         externalShareUrl = show.link ?: show.feedUrl,
     )
 
-    // the show is the "artist" of its episodes: under a title in a list, the show's name says more than its publisher's
-    private fun songOf(episode: Episode, show: Show): SongItem = SongItem(
-        id = episode.id,
-        title = episode.title,
-        artists = listOf(CatalogArtistRef(show.title)),
-        album = CatalogAlbumRef(show.title, show.albumId),
-        duration = episode.durationSec,
-        thumbnail = episode.image ?: show.image.orEmpty(),
-        explicit = episode.explicit,
-        endpoint = WatchEndpoint(videoId = episode.id),
-        externalShareUrl = episode.link ?: show.link ?: episode.audioUrl,
-    )
+    /**
+     * The line under an episode's title is all mochy shows of it. In a show's own list that line is the day the episode
+     * came out; everywhere else, where episodes of many shows sit together, it's the show's name and then the day.
+     */
+    private fun songOf(episode: Episode, show: Show, inShow: Boolean = false): SongItem {
+        val showRef = CatalogArtistRef(show.title, Ids.showArtist(show.key))
+        val day = episode.publishedMs?.takeIf { showDays }?.let { ms ->
+            CatalogArtistRef(Days.label(ms, words.locale, now()), Ids.dayArtist(show.key, Days.stamp(ms)))
+        }
+        return SongItem(
+            id = episode.id,
+            title = episode.title,
+            artists = when {
+                day == null -> listOf(showRef)
+                inShow -> listOf(day)
+                else -> listOf(showRef, day)
+            },
+            album = CatalogAlbumRef(show.title, show.albumId),
+            duration = episode.durationSec,
+            thumbnail = episode.image ?: show.image.orEmpty(),
+            explicit = episode.explicit,
+            endpoint = WatchEndpoint(videoId = episode.id),
+            externalShareUrl = episode.link ?: show.link ?: episode.audioUrl,
+        )
+    }
 
     // ---- shows you follow ----
 
@@ -815,7 +940,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         val at = current.indexOfFirst { it.key == show.key }
         if (at < 0) return
         val old = current[at]
-        if (old.image != null && old.author.isNotBlank()) return
+        if (old.image != null && old.author.isNotBlank() && (old.genreId != null || show.genreId == null)) return
         val filled = merge(old, show).copy(description = null)
         if (filled != old) saveSubscriptions(current.toMutableList().also { it[at] = filled })
     }
@@ -833,6 +958,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
                     show.feedUrl?.let { put("feedUrl", it) }
                     show.image?.let { put("image", it) }
                     show.link?.let { put("link", it) }
+                    show.genreId?.let { put("genre", it) }
                 }
             },
         )
@@ -850,6 +976,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
                 feedUrl = o.text("feedUrl"),
                 image = o.text("image"),
                 link = o.text("link"),
+                genreId = o.long("genre")?.toInt(),
             )
         }
     }.getOrDefault(emptyList())
@@ -861,7 +988,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.1.1"
+        const val Version = "1.2.0"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -869,9 +996,8 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         private const val FieldCountry = "country"
         private const val FieldLimit = "episodes"
         private const val FieldOrder = "order"
+        private const val FieldDays = "days"
 
-        private const val HomeId = "podhome"
-        private const val GenreParam = "genre:"
 
         // storage: which show an episode id's first five letters stand for, where a show's feed is, and the followed shows
         private const val ShowOfHash = "s."
@@ -887,15 +1013,21 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         private const val SuggestionQueries = 5
         private const val FullSearchShows = 20
         private const val ExactMatches = 3
-        private const val SectionShows = "Podcasts"
-        private const val SectionEpisodes = "Episodes"
         private val LooksLikeHost = Regex("^[^/\\s]+\\.[A-Za-z]{2,}(/|$)")
         private const val ChartSize = 50
+        private const val HomeGenreShelves = 6
+        private const val NewEpisodeDays = 30L
+        private const val PerShowOnHome = 3
+        private const val NewEpisodesOnHome = 24
+        private const val SimilarShows = 12
+        private const val ShowArtistEpisodes = 12
+        private const val OlderUpNext = 10
+        private const val RelatedEpisodes = 10
         private const val ShelfSize = 20
         private const val UpNextSize = 25
         private const val RememberedPerFeed = 60
         private const val MaxFollowed = 300
-        private const val MaxFollowedOnHome = 10
+        private const val MaxFollowedOnHome = 20
         private const val MaxFeedBytes = 8 * 1024 * 1024
         private const val MaxOpmlBytes = 5 * 1024 * 1024
         private const val MaxZipEntries = 50

@@ -70,6 +70,7 @@ internal class AppleDirectory(private val get: (url: String) -> String?) {
                 image = Text.artwork((e["im:image"] as? JsonArray)?.filterIsInstance<JsonObject>()?.lastOrNull()?.text("label")),
                 description = Text.plain(e.obj("summary")?.text("label")),
                 link = e.obj("id")?.text("label")?.substringBefore('?'),
+                genreId = genreId ?: genreIn(listOfNotNull(e.obj("category")?.obj("attributes")?.text("im:id"))),
             )
         }.distinctBy { it.key }
     }
@@ -93,8 +94,13 @@ internal class AppleDirectory(private val get: (url: String) -> String?) {
             image = Text.artwork(row.text("artworkUrl600") ?: row.text("artworkUrl100")),
             explicit = row.text("collectionExplicitness") == "explicit" || row.text("contentAdvisoryRating").equals("Explicit", true),
             link = row.text("collectionViewUrl")?.substringBefore('?'),
+            genreId = genreIn((row["genreIds"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty())
+                ?: Genres.firstOrNull { it.name.equals(row.text("primaryGenreName"), ignoreCase = true) }?.id,
         )
     }
+
+    // the first of a show's genres that is one of the top-level ones the charts are split by
+    private fun genreIn(ids: List<String>): Int? = ids.firstNotNullOfOrNull { id -> id.toIntOrNull()?.takeIf { n -> Genres.any { it.id == n } } }
 
     private fun showOfEpisode(row: JsonObject): Show? {
         if (row.text("kind") != "podcast-episode" && row.text("wrapperType") != "podcastEpisode") return null
