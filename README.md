@@ -34,6 +34,13 @@ You can also follow from the module's own page (Settings → Modules → Podcast
 
 Moving from another podcast app? Export its OPML file and add that file there.
 
+## Podcasts in your Library
+
+Mochy's Library tab has fixed tiles (Songs, Playlists, Albums, Artists, ...) and a pack cannot add a "Podcasts" one. Two things do put podcasts there:
+
+- **The "Podcasts: New episodes" playlist.** It lists the latest episodes of every show you follow. Find it as the first tile among your shows on Home, or under the **Playlist** chip of any search. Open it and tap **save**: from then on it sits under **Library → Playlists**, and Mochy reads it afresh each time you open it, so it is always up to date.
+- **Shows you save** from their page sit under **Library → Albums**, mixed in with your music albums. To keep a few favourites within reach, long-press a show and choose **Pin to speed dial**: pinned shows appear at the top of the Library and on Home.
+
 ## Settings
 
 | Setting | What it does |
@@ -63,7 +70,7 @@ Mochy is a music player, and a pack can only fill in what Mochy asks for. These 
 
 And some that come from the pack or from podcasts themselves:
 
-- **Tested without a phone.** The pack is covered by 60 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. How it behaves in the app was worked out by reading Mochy's source code, not by running it, and the tests use hand-written sample answers in Apple's format rather than the live service. Please open an issue if something misbehaves.
+- **Tested without a phone.** The pack is covered by 61 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. How it behaves in the app was worked out by reading Mochy's source code, not by running it, and the tests use hand-written sample answers in Apple's format rather than the live service. Please open an issue if something misbehaves.
 - Mochy caps a single download at 10 MB. For shows with an enormous feed the pack loads the first 8 MB, and if that fails it falls back to the latest 200 episodes from Apple.
 - Mochy's player does not open plain `http` links or follow a redirect from `https` to `http`. The pack asks for every feed and episode over `https`, which nearly all podcast hosts support; the rare one that does not will not play.
 - Video-only episodes are skipped.

@@ -41,6 +41,8 @@ import com.mochyy.mochymusic.module.catalog.HomePage
 import com.mochyy.mochymusic.module.catalog.MediaInfo
 import com.mochyy.mochymusic.module.catalog.MoodAndGenres
 import com.mochyy.mochymusic.module.catalog.NextResult
+import com.mochyy.mochymusic.module.catalog.PlaylistItem
+import com.mochyy.mochymusic.module.catalog.PlaylistPage
 import com.mochyy.mochymusic.module.catalog.RelatedPage
 import com.mochyy.mochymusic.module.catalog.SearchFilter
 import com.mochyy.mochymusic.module.catalog.SearchResult
@@ -247,7 +249,8 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
             SearchFilter.FILTER_ARTIST.value -> searchAuthors(text).map { ArtistItem(id = Ids.ArtistPrefix + it.id, title = it.name, channelId = Ids.ArtistPrefix + it.id) }
             // mochy's chips are made for music and a pack can't rename them. a podcast has no playlists, so rather than
             // an empty page those two chips list the shows as well
-            SearchFilter.FILTER_FEATURED_PLAYLIST.value, SearchFilter.FILTER_COMMUNITY_PLAYLIST.value -> searchShows(text, 50).map(::albumOf)
+            SearchFilter.FILTER_FEATURED_PLAYLIST.value, SearchFilter.FILTER_COMMUNITY_PLAYLIST.value ->
+                (if (subscriptions.isEmpty()) emptyList() else listOf(newEpisodesPlaylist(null))) + searchShows(text, 50).map(::albumOf)
             else -> searchEpisodes(text, 50).map { (show, episode) -> songOf(episode, show) }
         }
         SearchResult(items)
@@ -360,7 +363,8 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
             }
             if (followed.isNotEmpty()) {
                 // mochy's own look keeps this one behind the big card at the top of home, its other looks show it as a row
-                sections += HomePage.Section(title = words.yourShows, items = followed.map { albumOf(shows.get(it.key) ?: it) }, isSpeedDial = true)
+                val yours: List<CatalogItem> = listOf(newEpisodesPlaylist(latest.await().firstOrNull()?.thumbnail)) + followed.map { albumOf(shows.get(it.key) ?: it) }
+                sections += HomePage.Section(title = words.yourShows, items = yours, isSpeedDial = true)
             }
             shelf(words.topShows, overall.await(), null)?.let { sections += it }
             byGenre.awaitAll().forEach { (genre, top) -> shelf(words.genre(genre), top, genre)?.let { sections += it } }
@@ -375,6 +379,28 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         return (yours + HomeGenres).distinct().take(HomeGenreShelves)
     }
 
+    // ---- a playlist that is always what's new ----
+
+    /**
+     * Mochy's Library has no place for podcasts and a pack can't add one. What it does keep is saved playlists, and it
+     * reads a saved playlist again from the catalog each time it's opened. So "new episodes of the shows you follow" is
+     * offered as a playlist: saved once, it sits under Library > Playlists and is never out of date.
+     */
+    override suspend fun playlist(playlistId: String): PlaylistPage? = io {
+        if (playlistId != NewEpisodesPlaylist) return@io null
+        val songs = latestFromFollowed(subscriptions, perShow = PerShowInPlaylist, days = PlaylistDays, limit = PlaylistSize)
+        PlaylistPage(playlist = newEpisodesPlaylist(songs.firstOrNull()?.thumbnail, songs.size), songs = songs)
+    }
+
+    private fun newEpisodesPlaylist(thumbnail: String?, count: Int? = null) = PlaylistItem(
+        id = NewEpisodesPlaylist,
+        title = words.newEpisodesPlaylist,
+        author = CatalogArtistRef(info.name),
+        songCountText = count?.let { "$it ${words.episodes}" },
+        thumbnail = thumbnail,
+        playEndpoint = WatchEndpoint(playlistId = NewEpisodesPlaylist),
+    )
+
     private fun shelf(title: String, top: List<Show>, genre: Genre?): HomePage.Section? {
         if (top.isEmpty()) return null
         return HomePage.Section(
@@ -386,18 +412,23 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     }
 
     // what came out lately in the shows you follow, newest first, and never one show filling the whole row
-    private suspend fun latestFromFollowed(followed: List<Show>): List<SongItem> = coroutineScope {
+    private suspend fun latestFromFollowed(
+        followed: List<Show>,
+        perShow: Int = PerShowOnHome,
+        days: Long = NewEpisodeDays,
+        limit: Int = NewEpisodesOnHome,
+    ): List<SongItem> = coroutineScope {
         val loaded = followed.take(MaxFollowedOnHome).map { show ->
             async(Dispatchers.IO) { runCatching { loadFeed(show.key) }.getOrNull() }
         }.awaitAll().filterNotNull()
-        val since = now() - NewEpisodeDays * 24 * Hour
+        val since = now() - days * 24 * Hour
         val recent = loaded.flatMap { feed ->
-            feed.episodes.take(PerShowOnHome).filter { (it.publishedMs ?: 0L) >= since }.map { feed.show to it }
+            feed.episodes.take(perShow).filter { (it.publishedMs ?: 0L) >= since }.map { feed.show to it }
         }
         // a quiet month still shows where each show stands
         val picked = recent.ifEmpty { loaded.mapNotNull { feed -> feed.episodes.firstOrNull()?.let { feed.show to it } } }
         picked.sortedByDescending { (_, episode) -> episode.publishedMs ?: 0L }
-            .take(NewEpisodesOnHome)
+            .take(limit)
             .map { (show, episode) -> songOf(episode, show) }
     }
 
@@ -540,7 +571,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         if (continuation != null) return@io NextResult(endpoint = endpoint)
         val id = endpoint.videoId
         if (id == null) {
-            val songs = endpoint.playlistId?.let(::albumSongsOf).orEmpty()
+            val songs = if (endpoint.playlistId == NewEpisodesPlaylist) playlist(NewEpisodesPlaylist)?.songs.orEmpty() else endpoint.playlistId?.let(::albumSongsOf).orEmpty()
             return@io NextResult(items = songs, currentIndex = if (songs.isEmpty()) null else 0, endpoint = endpoint)
         }
         val (episode, show) = find(id) ?: return@io null
@@ -988,7 +1019,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.2.0"
+        const val Version = "1.3.0"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1016,6 +1047,10 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         private val LooksLikeHost = Regex("^[^/\\s]+\\.[A-Za-z]{2,}(/|$)")
         private const val ChartSize = 50
         private const val HomeGenreShelves = 6
+        const val NewEpisodesPlaylist = "podnew"
+        private const val PerShowInPlaylist = 10
+        private const val PlaylistDays = 60L
+        private const val PlaylistSize = 100
         private const val NewEpisodeDays = 30L
         private const val PerShowOnHome = 3
         private const val NewEpisodesOnHome = 24

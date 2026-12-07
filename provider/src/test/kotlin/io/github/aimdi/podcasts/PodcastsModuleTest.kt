@@ -12,6 +12,7 @@ import com.mochyy.mochymusic.module.TrackQuery
 import com.mochyy.mochymusic.module.catalog.AlbumItem
 import com.mochyy.mochymusic.module.catalog.ArtistItem
 import com.mochyy.mochymusic.module.catalog.CatalogLocale
+import com.mochyy.mochymusic.module.catalog.PlaylistItem
 import com.mochyy.mochymusic.module.catalog.SearchFilter
 import com.mochyy.mochymusic.module.catalog.SongItem
 import com.mochyy.mochymusic.module.catalog.WatchEndpoint
@@ -474,6 +475,33 @@ class PodcastsModuleTest {
         time += 400L * 24 * 3600 * 1000
         module.trimMemory()
         assertEquals(listOf("Kelp Forests at Night"), module.home().sections[0].items.map { it.title })
+    }
+
+    @Test
+    fun newEpisodesAreAPlaylistThatCanBeSavedToTheLibrary() = runBlocking {
+        val (module, _) = module()
+        module.now = { Text.dateMillis("Thu, 05 Jun 2025 09:00:00 GMT")!! }
+        // nothing followed, nothing to list, and no tile for it
+        assertTrue(module.playlist("podnew")!!.songs.isEmpty())
+        assertTrue(module.search("tide", SearchFilter.FILTER_COMMUNITY_PLAYLIST).items.none { it is PlaylistItem })
+
+        module.addLink("tidepool")
+        val page = module.playlist("podnew")!!
+        assertEquals("Podcasts: New episodes", page.playlist.title)
+        assertEquals(4, page.songs.size)
+        assertEquals("Kelp Forests at Night", page.songs.first().title)
+        // mochy only keeps a saved playlist up to date when it came whole
+        assertNull(page.continuation)
+        assertNull(page.songsContinuation)
+        assertFalse(page.playlist.isEditable)
+
+        // it's the first tile among your shows on Home, and under the Playlist chip in search
+        val yours = module.home().sections.first { it.isSpeedDial }.items
+        assertEquals("podnew", yours.first().id)
+        assertTrue(yours[1] is AlbumItem)
+        assertEquals("podnew", module.search("anything", SearchFilter.FILTER_COMMUNITY_PLAYLIST).items.first().id)
+        assertEquals(4, module.next(WatchEndpoint(playlistId = "podnew"))!!.items.size)
+        assertNull(module.playlist("PLsomethingElse"))
     }
 
     @Test

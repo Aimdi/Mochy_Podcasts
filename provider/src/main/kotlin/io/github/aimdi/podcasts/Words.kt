@@ -5,6 +5,7 @@ import java.util.Locale
 
 internal class Words private constructor(val locale: Locale, private val german: Boolean) {
     val newEpisodes get() = if (german) "Neue Folgen" else "New episodes"
+    val newEpisodesPlaylist get() = if (german) "Podcasts: Neue Folgen" else "Podcasts: New episodes"
     val fromYourShows get() = if (german) "Aus deinen Podcasts" else "From shows you follow"
     val yourShows get() = if (german) "Deine Podcasts" else "Your shows"
     val topShows get() = if (german) "Top-Podcasts" else "Top shows"
