@@ -54,7 +54,30 @@ internal class AppleDirectory(private val get: (url: String) -> String?) {
     /** the chart for a country, or for one genre in it */
     fun topShows(country: String, genreId: Int?, limit: Int): List<Show> {
         val genre = if (genreId != null) "/genre=$genreId" else ""
-        val root = parse(get("$Base/$country/rss/toppodcasts/limit=$limit$genre/json")) ?: return emptyList()
+        // without explicit=true apple leaves every show marked explicit out, and many of the biggest ones are
+        val chart = chartOf(parse(get("$Base/$country/rss/toppodcasts/limit=$limit$genre/explicit=true/json")), genreId)
+        if (chart.isNotEmpty() || genreId != null) return chart
+        // apple's newer chart service, which has no genres, for when the old one is quiet
+        return newChart(parse(get("https://$ChartHost/api/v2/$country/podcasts/top/${limit.coerceIn(1, 100)}/podcasts.json")))
+    }
+
+    // {"feed":{"results":[{"id":"1200361736","name":…,"artistName":…,"artworkUrl100":…,"url":…,"genres":[{"genreId":"1489"}]}]}}
+    private fun newChart(root: JsonObject?): List<Show> =
+        root?.obj("feed")?.get("results").asObjects().mapNotNull { row ->
+            val id = row.long("id") ?: return@mapNotNull null
+            Show(
+                key = "i$id",
+                title = row.text("name") ?: return@mapNotNull null,
+                author = row.text("artistName").orEmpty(),
+                artistId = row.text("artistUrl")?.let(::artistIdIn),
+                image = Text.artwork(row.text("artworkUrl100")),
+                link = row.text("url")?.substringBefore('?'),
+                genreId = genreIn(row["genres"].asObjects().mapNotNull { it.text("genreId") }),
+            )
+        }.distinctBy { it.key }
+
+    private fun chartOf(root: JsonObject?, genreId: Int?): List<Show> {
+        root ?: return emptyList()
         val feed = root["feed"] as? JsonObject ?: return emptyList()
         // a chart with a single show comes as one object instead of a list
         val entries = when (val entry = feed["entry"]) {
@@ -146,6 +169,7 @@ internal class AppleDirectory(private val get: (url: String) -> String?) {
 
     companion object {
         const val Host = "itunes.apple.com"
+        const val ChartHost = "rss.applemarketingtools.com"
         private const val Base = "https://$Host"
         private val Lenient = Json { ignoreUnknownKeys = true; isLenient = true }
 

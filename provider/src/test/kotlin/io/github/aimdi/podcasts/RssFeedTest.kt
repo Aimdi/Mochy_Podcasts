@@ -126,6 +126,37 @@ class RssFeedTest {
     }
 
     @Test
+    fun aFeedWithTheUsualMistakesIsStillRead() {
+        // a blank line before the start, html words xml doesn't know, a bare &, a control character and a
+        // podcast host that calls its mp3s "data": each of these alone stops a strict reader at once
+        val xml = "\n  <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss><channel><title>Fish &amp; Chips&nbsp;Radio</title>" +
+            "<description>Caf&eacute; talk \u0003 & more &bogus;</description>" +
+            "<itunes:owner><itunes:name>Harbor Folk</itunes:name></itunes:owner>" +
+            "<item><title>One &ndash; Start</title><enclosure url=\"https://a.example/one 1.mp3\" type=\"application/octet-stream\"/></item>" +
+            "<item><title>Cover</title><enclosure url=\"https://a.example/cover.jpg\" type=\"application/octet-stream\"/></item>" +
+            "<item><title>Two</title><enclosure url=\"https://a.example/2\" type=\"\"/></item>" +
+            "</channel></rss>"
+        val feed = RssFeed.parse(xml.toByteArray(), "u1", null)!!
+        assertEquals("Fish & Chips Radio", feed.show.title)
+        assertEquals("Harbor Folk", feed.show.author)
+        assertEquals("Café talk & more &bogus;", feed.show.description)
+        assertEquals(listOf("One – Start", "Two"), feed.episodes.map { it.title })
+        assertEquals("https://a.example/one%201.mp3", feed.episodes.first().audioUrl)
+        assertEquals("audio/mpeg", feed.episodes.first().mimeType)
+    }
+
+    @Test
+    fun aMailAddressIsNotShownAsTheAuthor() {
+        fun authorOf(tag: String) = RssFeed.parse(
+            "<rss><channel><title>T</title>$tag<item><title>E</title><enclosure url=\"https://a.example/1.mp3\"/></item></channel></rss>".toByteArray(),
+            "u1", null,
+        )!!.show.author
+        assertEquals("Jane Doe", authorOf("<managingEditor>jane@example.com (Jane Doe)</managingEditor>"))
+        assertEquals("", authorOf("<managingEditor>jane@example.com</managingEditor>"))
+        assertEquals("Real Name", authorOf("<author>x@y.z (Nope)</author><itunes:author>Real Name</itunes:author>"))
+    }
+
+    @Test
     fun readsAnOpmlExport() {
         val outlines = Opml.parse(FakeHost.resource("followed.opml"))
         assertEquals(

@@ -22,14 +22,49 @@ internal object RssFeed {
     fun parse(bytes: ByteArray, showKey: String, feedUrl: String?, known: Show? = null): Feed? {
         val handler = Handler()
         val read = runCatching { parser().parse(InputSource(ByteArrayInputStream(bytes)), handler) }
-        if (read.isFailure && handler.items.isEmpty() && handler.title.isNullOrBlank()) {
-            // android's parser only knows a few encodings, so anything else is decoded here first
-            val retry = Handler()
-            runCatching { parser().parse(InputSource(StringReader(decode(bytes))), retry) }
-            if (retry.items.isNotEmpty() || !retry.title.isNullOrBlank()) return build(retry, showKey, feedUrl, known)
+        if (read.isSuccess) return build(handler, showKey, feedUrl, known)
+        // a strict reader stops at the first thing a feed got wrong: a stray &, an html word like &nbsp;, a control
+        // character, a blank line before the start, an encoding android doesn't know. so the text is tidied and read again
+        val retry = Handler()
+        runCatching { parser().parse(InputSource(StringReader(tidy(decode(bytes)))), retry) }
+        val better = retry.items.size > handler.items.size || (handler.title.isNullOrBlank() && !retry.title.isNullOrBlank())
+        return build(if (better) retry else handler, showKey, feedUrl, known)
+    }
+
+    private val Control = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\uFFFE\\uFFFF]")
+    private val Doctype = Regex("(?is)<!DOCTYPE[^\\[>]*(\\[.*?\\])?\\s*>")
+    private val Ampersand = Regex("&(?!#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]{1,31};)")
+    private val Named = Regex("&([A-Za-z][A-Za-z0-9]{1,31});")
+    private val XmlNames = setOf("amp", "lt", "gt", "quot", "apos")
+
+    // the html words feeds use most, as the numbers xml understands
+    private val HtmlEntities = mapOf(
+        "nbsp" to 160, "copy" to 169, "reg" to 174, "trade" to 8482, "ndash" to 8211, "mdash" to 8212, "hellip" to 8230,
+        "lsquo" to 8216, "rsquo" to 8217, "ldquo" to 8220, "rdquo" to 8221, "sbquo" to 8218, "bdquo" to 8222,
+        "laquo" to 171, "raquo" to 187, "bull" to 8226, "middot" to 183, "deg" to 176, "times" to 215, "euro" to 8364,
+        "pound" to 163, "yen" to 165, "cent" to 162, "sect" to 167, "para" to 182, "shy" to 173, "iexcl" to 161, "iquest" to 191,
+        "auml" to 228, "ouml" to 246, "uuml" to 252, "Auml" to 196, "Ouml" to 214, "Uuml" to 220, "szlig" to 223,
+        "aacute" to 225, "eacute" to 233, "iacute" to 237, "oacute" to 243, "uacute" to 250, "Aacute" to 193, "Eacute" to 201,
+        "agrave" to 224, "egrave" to 232, "igrave" to 236, "ograve" to 242, "ugrave" to 249, "Agrave" to 192, "Egrave" to 200,
+        "acirc" to 226, "ecirc" to 234, "icirc" to 238, "ocirc" to 244, "ucirc" to 251, "ccedil" to 231, "Ccedil" to 199,
+        "ntilde" to 241, "Ntilde" to 209, "atilde" to 227, "otilde" to 245, "aring" to 229, "Aring" to 197, "aelig" to 230,
+        "oslash" to 248, "Oslash" to 216, "euml" to 235, "iuml" to 239, "zwnj" to 8204, "zwj" to 8205, "thinsp" to 8201,
+        "ensp" to 8194, "emsp" to 8195, "rarr" to 8594, "larr" to 8592, "hearts" to 9829, "frac12" to 189, "frac14" to 188,
+    )
+
+    private fun tidy(text: String): String {
+        var t = text.substring(text.indexOf('<').coerceAtLeast(0))
+        t = Control.replace(t, "")
+        // a declared list of words of its own is dropped with everything it declares; nothing outside is read either way
+        t = Doctype.replace(t, "")
+        t = Ampersand.replace(t, "&amp;")
+        return Named.replace(t) { m ->
+            val name = m.groupValues[1]
+            when {
+                name in XmlNames -> m.value
+                else -> HtmlEntities[name]?.let { "&#$it;" } ?: "&amp;$name;"
+            }
         }
-        if (!handler.isFeed) return null
-        return build(handler, showKey, feedUrl, known)
     }
 
     private fun build(h: Handler, showKey: String, feedUrl: String?, known: Show?): Feed? {
@@ -48,7 +83,8 @@ internal object RssFeed {
         )
         val seen = HashSet<String>()
         var episodes = h.items.mapNotNull { item ->
-            val audio = item.audioUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return@mapNotNull null
+            val audio = item.audioUrl?.trim()?.replace(" ", "%20")?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                ?: return@mapNotNull null
             val id = Ids.episodeId(showKey, item.guid?.trim()?.takeIf { it.isNotEmpty() } ?: audio)
             if (!seen.add(id)) return@mapNotNull null
             Episode(
@@ -70,6 +106,17 @@ internal object RssFeed {
         val last = episodes.lastOrNull()?.publishedMs
         if (first != null && last != null && first < last) episodes = episodes.asReversed().toList()
         return Feed(show, episodes)
+    }
+
+    private val NotSound = Regex("(?i)\\.(jpe?g|png|gif|webp|pdf|epub|txt|html?)(\\?|#|$)")
+
+    // a feed can attach a picture or a pdf too; sound and video count as the episode, and so does a file that only
+    // calls itself "data" (application/octet-stream and the like), which many hosts send for an mp3
+    fun isPlayable(type: String?, url: String): Boolean {
+        val t = type?.trim()?.lowercase().orEmpty()
+        if (t.startsWith("audio") || t.startsWith("video")) return true
+        if (t.startsWith("image") || t.startsWith("text") || t == "application/pdf" || t == "application/epub+zip") return false
+        return !NotSound.containsMatchIn(url.substringBefore('?').substringBefore('#'))
     }
 
     private fun isExplicit(raw: String?): Boolean = raw?.trim()?.lowercase() in setOf("yes", "true", "explicit")
@@ -138,7 +185,7 @@ internal object RssFeed {
                     val type = attributes.getValue("type")
                     val url = attributes.getValue("url")
                     // a feed can attach a picture or a pdf too; only sound and video count as the episode
-                    if (url != null && (type == null || type.isBlank() || type.startsWith("audio") || type.startsWith("video"))) {
+                    if (url != null && isPlayable(type, url)) {
                         current.audioUrl = url
                         current.audioType = type
                     }
@@ -194,11 +241,18 @@ internal object RssFeed {
                     when (name) {
                         "title" -> title = value
                         "itunes:author" -> author = value
+                        // "mail@example.com (Jane Doe)" names jane; a mail address on its own isn't shown
+                        "author", "managingeditor" -> if (author == null) {
+                            author = if ('(' in value) value.substringAfter('(').substringBefore(')').trim().ifEmpty { null } else value.takeIf { '@' !in it }
+                        }
                         "description" -> description = value
                         "itunes:summary" -> if (description == null) description = value
                         "itunes:explicit" -> explicit = value
                         "link" -> if (link == null) link = value
                     }
+                } else if (parent == "itunes:owner" && name == "itunes:name" && author == null) {
+                    // shows that don't name an author usually name who runs the feed
+                    author = value
                 } else if (parent == "image" && name == "url" && image == null) {
                     image = value
                 }

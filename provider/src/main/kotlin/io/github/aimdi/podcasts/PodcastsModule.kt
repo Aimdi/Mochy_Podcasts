@@ -62,11 +62,14 @@ import com.mochyy.mochymusic.module.catalog.SearchSummary
 import com.mochyy.mochymusic.module.catalog.SearchSummaryPage
 import com.mochyy.mochymusic.module.catalog.SongItem
 import com.mochyy.mochymusic.module.catalog.WatchEndpoint
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -1028,13 +1031,13 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         }
         val named = foundShows.firstOrNull(::isNamed)
         val own = if (named != null) {
-            runCatching { newestOf(named, ShowEpisodesInSearch) }.getOrNull().orEmpty()
+            quickNewest(named, ShowEpisodesInSearch)
         } else {
             // no show called exactly that: the newest episode of each of the few shows whose name has the words in it
             // comes first, so "handelsblatt" starts with today's briefing rather than an old episode that mentions it
             val leaders = foundShows.filter { typed.isNotEmpty() && typed in Text.nameKey(it.title) }.take(LeadingShows)
             coroutineScope {
-                leaders.map { show -> async(Dispatchers.IO) { runCatching { newestOf(show, 1) }.getOrNull().orEmpty() } }.awaitAll().flatten()
+                leaders.map { show -> async { quickNewest(show, 1) } }.awaitAll().flatten()
             }
         }
         val tracks = (own + foundEpisodes).distinctBy { it.second.id }.take(maxOf(limit, own.size))
@@ -1143,6 +1146,30 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     private fun idInLink(url: String): String? =
         Regex("[?&]i=([^&#]+)").find(url)?.groupValues?.get(1)
             ?: url.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
+
+    // downloads that outlast the search that started them, so the feed is ready once the show is tapped
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** how long a search waits for a show's own feed before taking the directory's short list instead */
+    internal var feedWaitMs = FeedWaitMs
+
+    /**
+     * The newest episodes of a show without keeping search waiting: some feeds are many megabytes and take a while on
+     * a phone. When the feed isn't in after a few seconds, apple's directory lists the same newest episodes in a few
+     * kilobytes, and the feed goes on loading for when the show is opened.
+     */
+    private suspend fun quickNewest(show: Show, count: Int): List<Pair<Show, Episode>> {
+        feeds.get(show.key)?.let { feed -> return feed.episodes.take(count).map { feed.show to it } }
+        val whole = background.async { runCatching { newestOf(show, count) }.getOrNull().orEmpty() }
+        withTimeoutOrNull(feedWaitMs) { whole.await() }?.let { return it }
+        // a show added by its feed link has no directory entry, so its feed gets a little longer
+        val id = show.itunesId ?: return withTimeoutOrNull(feedWaitMs * 2) { whole.await() }.orEmpty()
+        val listed = runCatching { directory.episodes(id, count) }.getOrNull()
+        return listed?.episodes.orEmpty().take(count).map { episode ->
+            episodes.put(episode.id, episode)
+            showFor(show.key).let { if (it.title == "Podcast") show else it } to episode
+        }
+    }
 
     private fun newestOf(show: Show, count: Int): List<Pair<Show, Episode>> {
         val feed = loadFeed(show.key) ?: return emptyList()
@@ -1372,7 +1399,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.5.0"
+        const val Version = "1.5.1"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1420,6 +1447,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val ServiceShowEpisodes = 50
         private const val HomeShows = 4
         private const val LeadingShows = 3
+        private const val FeedWaitMs = 4_000L
         private const val FullRow = 4
         private const val UpNextSize = 25
         private const val RememberedPerFeed = 60

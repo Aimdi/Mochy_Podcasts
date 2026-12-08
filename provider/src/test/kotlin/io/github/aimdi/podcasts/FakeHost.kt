@@ -60,7 +60,7 @@ internal class FakeHost(val saved: MutableMap<String, String> = HashMap()) : Mod
             serve("/lookup?id=1500000001&entity=podcastEpisode", "lookup_episodes.json")
             serve("/lookup?id=1500000001&entity=podcast", "lookup_show.json")
             serve("/lookup?id=900100&entity=podcast", "lookup_artist.json")
-            serve("/genre=1489/json", "top_one.json")
+            serve("/genre=1489/", "top_one.json")
             serve("/rss/toppodcasts/", "top_all.json")
             serve(Feed, "feed_tidepool.xml")
         }

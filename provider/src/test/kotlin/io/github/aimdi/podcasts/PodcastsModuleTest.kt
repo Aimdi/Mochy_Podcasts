@@ -515,7 +515,7 @@ class PodcastsModuleTest {
     fun aGenreOpensItsChart() = runBlocking {
         val (module, host) = module()
         val browsed = module.browse("podgenre_1303", null)
-        assertTrue(host.asked.any { it.endsWith("/us/rss/toppodcasts/limit=50/genre=1303/json") })
+        assertTrue(host.asked.any { it.endsWith("/us/rss/toppodcasts/limit=50/genre=1303/explicit=true/json") })
         assertEquals("Comedy", browsed.title)
         assertEquals(3, browsed.items.single().items.size)
         assertTrue(module.browse("FEmusic_moods_and_genres_category", null).items.isEmpty())
@@ -523,6 +523,27 @@ class PodcastsModuleTest {
         assertEquals(3, module.explore().newReleaseAlbums.size)
         // mochy would turn a chart into a row of publishers' names called "All-time hits"
         assertTrue(module.charts().sections.isEmpty())
+    }
+
+    @Test
+    fun whenTheOldChartIsQuietTheNewOneFillsIn() = runBlocking {
+        val host = FakeHost().apply {
+            on("/rss/toppodcasts/") { HttpResponse(200, "{\"feed\":{}}".toByteArray()) }
+            on("rss.applemarketingtools.com/api/v2/us/podcasts/top/") {
+                HttpResponse(
+                    200,
+                    ("{\"feed\":{\"results\":[{\"id\":\"1500000001\",\"name\":\"Tidepool Radio\",\"artistName\":\"Harbor Audio\"," +
+                        "\"artworkUrl100\":\"https://is1-ssl.mzstatic.com/image/thumb/a/100x100bb.png\"," +
+                        "\"url\":\"https://podcasts.apple.com/us/podcast/tidepool-radio/id1500000001\"," +
+                        "\"genres\":[{\"genreId\":\"1533\",\"name\":\"Science\"}]}]}}").toByteArray(),
+                )
+            }
+        }
+        val (module, _) = module(host)
+        val chart = module.newReleaseAlbums()
+        assertEquals(listOf("Tidepool Radio"), chart.map { it.title })
+        assertEquals(FakeHost.ShowAlbum, chart.single().browseId)
+        assertTrue(chart.single().thumbnail.endsWith("/600x600bb.jpg"))
     }
 
     @Test
@@ -685,6 +706,31 @@ class PodcastsModuleTest {
         assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), found.tracks.take(4).map { it.title })
         // tapping a show in the list searches its name and publisher: that lands on the show too
         assertEquals("Tidepool Radio", module.search("Tidepool Radio Harbor Audio", 20).artists.single().name)
+    }
+
+    @Test
+    fun aSlowFeedDoesNotKeepSearchWaiting() = runBlocking {
+        val host = FakeHost.withDirectory()
+        // the show's own feed takes far longer than search is willing to wait
+        host.routes.add(0, { r: com.mochyy.mochymusic.module.HttpRequest -> r.url == FakeHost.Feed } to { _: com.mochyy.mochymusic.module.HttpRequest ->
+            Thread.sleep(1_500)
+            HttpResponse(200, FakeHost.resource("feed_tidepool.xml"))
+        })
+        val (module, _) = module(host)
+        module.feedWaitMs = 200
+        val began = System.currentTimeMillis()
+        val found = module.search("tidepool radio", 20)
+        assertTrue(System.currentTimeMillis() - began < 1_400)
+        // the directory's short list stands in for the feed
+        assertEquals("Tidepool Radio", found.artists.single().name)
+        assertEquals("Kelp Forests at Night", found.tracks.first().title)
+        assertEquals("Tidepool Radio", found.tracks.first().artist)
+        // and the feed keeps loading, so the show opens with every episode once it's in
+        Thread.sleep(1_800)
+        host.routes.removeAt(0)
+        val asked = host.asked.count { it == FakeHost.Feed }
+        assertEquals(4, module.albumTracks(com.mochyy.mochymusic.module.IntegrationAlbum(id = "i1500000001", name = "Tidepool Radio", artist = "Harbor Audio")).size)
+        assertEquals(asked, host.asked.count { it == FakeHost.Feed })
     }
 
     @Test

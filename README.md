@@ -67,7 +67,9 @@ Mochy's Library tab has fixed tiles (Songs, Playlists, Albums, Artists, ...) and
 
 - The show directory, search and charts come from Apple's public podcast directory (the iTunes Search API). No key or sign-in is involved.
 - When Apple has nothing or isn't answering, show search asks two open directories instead: [fyyd](https://fyyd.de) and [gpodder.net](https://gpodder.net). A search that still finds nothing because a directory didn't answer says so, rather than showing a bare "no results".
-- Episodes come straight from each show's own RSS feed, and the audio is played from the address the show's publisher put in that feed.
+- Episodes come straight from each show's own RSS feed, and the audio is played from the address the show's publisher put in that feed. Feeds with the usual mistakes (stray `&` signs, web-page words like `&nbsp;`, odd characters, mp3s labelled as "data") are tidied up and read anyway.
+- Search never waits more than about four seconds for a show's feed. If a feed is slow, the newest episodes come from Apple's directory instead, and the feed keeps loading in the background for when you open the show.
+- The top-shows rows use Apple's full charts, including shows marked explicit, and fall back to Apple's newer chart service when the old one has nothing.
 
 The pack runs in Mochy's sandbox for community packs. It cannot touch files, and what it stores is only the list of shows you follow plus a small index for finding episodes again (show names, and the last 300 episodes it showed you, so they play at once after a restart).
 
@@ -85,7 +87,7 @@ Mochy is a music player, and a pack can only fill in what Mochy asks for. These 
 
 And some that come from the pack or from podcasts themselves:
 
-- **Tested without a phone.** The pack is covered by 74 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. How it behaves in the app was worked out by reading Mochy's source code, not by running it, and the tests use hand-written sample answers in Apple's format rather than the live service. Please open an issue if something misbehaves.
+- **Tested without a phone.** The pack is covered by 78 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. How it behaves in the app was worked out by reading Mochy's source code, not by running it, and the tests use hand-written sample answers in Apple's format rather than the live service. Please open an issue if something misbehaves.
 - Mochy caps a single download at 10 MB. For shows with an enormous feed the pack loads the first 8 MB, and if that fails it falls back to the latest 200 episodes from Apple.
 - Mochy's player does not open plain `http` links or follow a redirect from `https` to `http`. The pack asks for every feed and episode over `https`, which nearly all podcast hosts support; the rare one that does not will not play.
 - Video-only episodes are skipped.
