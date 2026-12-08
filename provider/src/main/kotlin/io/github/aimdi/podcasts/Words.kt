@@ -21,6 +21,11 @@ internal class Words private constructor(val locale: Locale, private val german:
     val tooManyQuestions get() = if (german) "zu viele Anfragen, in einer Minute erneut versuchen" else "too many requests, try again in a minute"
 
     val following get() = if (german) "✓ Abonniert" else "✓ Following"
+    val playedLately get() = if (german) "Zuletzt gehört" else "Played lately"
+    val popular get() = if (german) "Beliebt" else "Popular"
+    val recentlyPlayed get() = if (german) "Zuletzt gehört" else "Recently played"
+    val popularNow get() = if (german) "Gerade beliebt" else "Popular now"
+    val newestOfTheChart get() = if (german) "Die neuesten Folgen der Top-Podcasts" else "The newest episodes of the top shows"
     val noAccount get() = if (german) "Kein Konto nötig" else "No account needed"
 
     fun topIn(genre: String) = if (german) "Top in $genre" else "Top in $genre"

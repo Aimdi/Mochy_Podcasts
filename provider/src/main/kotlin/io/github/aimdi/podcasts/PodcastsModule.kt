@@ -10,6 +10,7 @@ import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.FieldKind
 import com.mochyy.mochymusic.module.HttpRequest
 import com.mochyy.mochymusic.module.IntegrationAlbum
+import com.mochyy.mochymusic.module.IntegrationCategory
 import com.mochyy.mochymusic.module.IntegrationHistoryEntry
 import com.mochyy.mochymusic.module.IntegrationArtist
 import com.mochyy.mochymusic.module.IntegrationCapability
@@ -717,7 +718,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         preferMp4: Boolean,
     ): BackendAudioStream? = io {
         val (episode, show) = find(videoId) ?: return@io null
-        played.played(episode)
+        played.played(episode, show)
         BackendAudioStream(
             streamUrl = playable(episode.audioUrl, forDownloadToo = true),
             mimeType = episode.mimeType,
@@ -758,7 +759,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
             return@io ResolveResult.NotFound("That episode is no longer in its show's feed")
         }
         val (episode, show) = found
-        played.played(episode)
+        played.played(episode, show)
         val codec = Text.codecLabel(episode.mimeType)
         report(DiagnosticStep(step, true, "${episode.title} · ${show.title}"))
         ResolveResult.Found(
@@ -792,7 +793,9 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
 
     // the show a song's album (or artist) names, when that's a show whose episodes were handed out here
     private fun showNamedIn(track: TrackQuery): String? =
-        (listOfNotNull(track.album) + track.artists + track.artists.joinToString(" ")).firstNotNullOfOrNull { names[Text.nameKey(it)] }
+        (listOfNotNull(track.album) + track.artists + track.artists.joinToString(" "))
+            .flatMap { listOf(it, it.substringBeforeLast(DaySeparator)) }
+            .firstNotNullOfOrNull { names[Text.nameKey(it)] }
 
     // the episode with this title in the show's feed; of two with one title the one as long as the song, else the newest
     private fun findByTitle(showKey: String, track: TrackQuery): Pair<Episode, Show>? {
@@ -834,14 +837,14 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     }
 
     private fun showFor(key: String): Show =
-        shows.get(key) ?: feeds.get(key)?.show ?: subscriptions.firstOrNull { it.key == key } ?: Show(key, "Podcast")
+        shows.get(key) ?: feeds.get(key)?.show ?: subscriptions.firstOrNull { it.key == key } ?: Show(key, Unnamed)
 
     /**
      * The shows Home's new episodes come from: the ones you follow, or, until you follow any, the ones you've been
      * listening to. So Home has your shows on it without a trip to the settings first.
      */
     private fun homeShows(): List<Show> = subscriptions.ifEmpty {
-        played.recent(MaxPlayedLooked).map { it.showKey }.distinct().take(ListenedOnHome).map(::showFor)
+        played.recent(MaxPlayedLooked).distinctBy { it.showKey }.take(ListenedOnHome).map(::showOfPlay)
     }
 
     // ---- feeds ----
@@ -1050,6 +1053,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
                 artists = listOf(showArtist(show)),
             ).also { saveNames() }
         }
+        genreNamed(text)?.let { genre -> return@io genrePage(genre, withEpisodes = limit > TypingLimit) }
         if (limit <= TypingLimit) return@io whileTyping(text)
         val began = now()
         coroutineScope {
@@ -1066,7 +1070,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
             // the shows' own newest episodes are fetched while the episode search is still out
             val ownSearch = async {
                 if (named != null) {
-                    quickNewest(named, ShowEpisodesInSearch)
+                    showPage(named)
                 } else {
                     // no show called exactly that: the newest episode of each of the few shows whose name has the words in
                     // it comes first, so "handelsblatt" starts with today's briefing rather than an old episode that mentions it
@@ -1088,10 +1092,62 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
             val tracks = (own + foundEpisodes).distinctBy { it.second.id }.take(maxOf(limit, own.size))
             IntegrationSearchResult(
                 tracks = tracks.map { (show, episode) -> trackOf(episode, show) },
-                albums = foundShows.map(::showAlbum),
+                albums = (listOfNotNull(named) + foundShows).distinctBy { it.key }.map(::showAlbum),
                 artists = listOfNotNull(named?.let(::showArtist)),
             ).also { saveNames() }
         }
+    }
+
+    /**
+     * A show's page, as search gives it when the show is named: every episode the settings allow, in their order.
+     * Mochy lists ten of them under "All" and the whole list under "Music". It's also what a tap on a show leads to,
+     * since a tap searches the show's name and publisher.
+     */
+    private suspend fun showPage(show: Show): List<Pair<Show, Episode>> {
+        val all = quickNewest(show, episodeLimit.coerceAtMost(ShowPageEpisodes))
+        return if (oldestFirst) all.asReversed() else all
+    }
+
+    private fun genreNamed(text: String): Genre? {
+        val typed = Text.nameKey(text).takeIf { it.isNotEmpty() } ?: return null
+        return AppleDirectory.Genres.firstOrNull { Text.nameKey(it.name) == typed || Text.nameKey(words.genre(it)) == typed }
+    }
+
+    /**
+     * A genre tile from the grid on Mochy's search page: the genre's chart as albums, with the newest episode of the
+     * first few shows as songs. Mochy asks the same with a small limit for each tile's pictures; that gets the shows
+     * only, from one chart request that's then kept for an hour.
+     */
+    private suspend fun genrePage(genre: Genre, withEpisodes: Boolean): IntegrationSearchResult = coroutineScope {
+        val began = now()
+        val top = runCatching { topShows(genre.id) }.getOrDefault(emptyList())
+        if (top.isEmpty()) {
+            return@coroutineScope IntegrationSearchResult(
+                albums = listOfNotNull(whyNothing(began)?.let { IntegrationAlbum(id = it.browseId, name = it.title, artist = it.artists?.firstOrNull()?.name.orEmpty()) }),
+            )
+        }
+        val newest = if (!withEpisodes) emptyList() else top.take(GenreEpisodes).map { show ->
+            async { runCatching { quickNewest(show, 1) }.getOrDefault(emptyList()) }
+        }.awaitAll().flatten().sortedByDescending { (_, episode) -> episode.publishedMs ?: 0L }
+        IntegrationSearchResult(
+            tracks = newest.map { (show, episode) -> trackOf(episode, show) },
+            albums = top.map(::showAlbum),
+        ).also { saveNames() }
+    }
+
+    /**
+     * Podcast genres for the grid on Mochy's search page, which shows the genres of the service search opens on. So
+     * they're there with Podcasts first in search: a tile searches the genre's name, which gives its chart.
+     */
+    override suspend fun categories(): List<IntegrationCategory> = AppleDirectory.Genres.map { genre ->
+        IntegrationCategory(
+            id = Ids.GenrePrefix + genre.id,
+            title = words.genre(genre),
+            subtitle = words.genres,
+            colorHex = genre.color,
+            artworkUrl = charts.get("$country|${genre.id}")?.firstNotNullOfOrNull { it.image },
+            query = words.genre(genre),
+        )
     }
 
     /**
@@ -1130,49 +1186,110 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
             shelves += IntegrationShelf(
                 id = "top",
                 title = genre?.let { words.topIn(words.genre(it)) } ?: words.topShows,
-                albums = top.map(::showAlbum),
+                // mochy fills this row with the first three of each show's albumTracks: marked, so those are the newest
+                // whatever order the show's own page is set to
+                albums = top.map { showAlbum(it).copy(id = NewestOf + it.key) },
             )
         }
         shelves
     }
 
+    // ---- Podcasts' own page in Mochy: a podcast library ----
+
     /**
-     * Podcasts' own page in Mochy (Settings, then Podcasts under the modules) has a Playlists and an Albums tab.
-     * Playlists holds what's new in the shows you follow, Albums the shows themselves: tap one for its episodes.
+     * Podcasts' own page (Settings > Modules > Podcasts > Open integration) has a Playlists and an Albums tab, and a
+     * tap on either kind opens its episodes. Playlists: what's new in your shows, what you played lately, and what's
+     * popular now. Asked each time Home loads, so this only lists them; their episodes are looked up when one is opened.
      */
     override suspend fun playlists(limit: Int): List<IntegrationPlaylist> {
-        val followed = homeShows()
-        if (followed.isEmpty()) return emptyList()
-        return listOf(
-            IntegrationPlaylist(
+        val yours = homeShows()
+        val lists = ArrayList<IntegrationPlaylist>()
+        if (yours.isNotEmpty()) {
+            lists += IntegrationPlaylist(
                 id = NewEpisodesPlaylist,
                 name = words.newEpisodes,
                 description = words.fromShows(subscriptions.isNotEmpty()),
                 ownerName = info.name,
-                artworkUrl = followed.firstNotNullOfOrNull { (shows.get(it.key) ?: it).image },
-            ),
+                artworkUrl = yours.firstNotNullOfOrNull { (shows.get(it.key) ?: it).image },
+            )
+        }
+        val recent = played.recent(1).firstOrNull()
+        if (recent != null) {
+            lists += IntegrationPlaylist(
+                id = PlayedPlaylist,
+                name = words.recentlyPlayed,
+                ownerName = info.name,
+                artworkUrl = (episodes.get(recent.episodeId)?.image) ?: showFor(recent.showKey).image,
+            )
+        }
+        lists += IntegrationPlaylist(
+            id = PopularPlaylist,
+            name = words.popularNow,
+            description = words.newestOfTheChart,
+            ownerName = info.name,
+            artworkUrl = charts.get("$country|0")?.firstNotNullOfOrNull { it.image },
         )
-    }
-
-    override suspend fun savedAlbums(limit: Int): List<IntegrationAlbum> =
-        subscriptions.take(limit).map { showAlbum(shows.get(it.key) ?: it) }
-
-    override suspend fun playlistTracks(playlist: IntegrationPlaylist): List<IntegrationTrack> = io {
-        if (playlist.id != NewEpisodesPlaylist) return@io emptyList()
-        // with only a show or two followed, each may give more than three, or the row would be too short to show
-        val followed = homeShows()
-        val perShow = maxOf(PerShowOnHome, NewEpisodesOnHome / 2 / followed.size.coerceAtLeast(1))
-        latest(followed, perShow, NewEpisodeDays, NewEpisodesOnHome).map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
-    }
-
-    override suspend fun albumTracks(album: IntegrationAlbum): List<IntegrationTrack> = io {
-        newestOf(showFor(album.id), episodeLimit.coerceAtMost(ServiceShowEpisodes)).map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
+        return lists.take(limit.coerceAtLeast(1))
     }
 
     /**
-     * What a radio started from search plays. From a show (the big card on top): its newest episodes. From an
-     * episode: the ones that came out after it, then the newest of the other shows you follow, then older ones.
+     * The Albums tab: the shows you follow, then the ones you've been listening to, and while that's only a few,
+     * popular shows to start from. Each says which it is in the line under it.
      */
+    override suspend fun savedAlbums(limit: Int): List<IntegrationAlbum> = io {
+        val followed = subscriptions.map { shows.get(it.key) ?: it }
+        val listened = played.recent(MaxPlayedLooked).distinctBy { it.showKey }
+            .filter { play -> followed.none { it.key == play.showKey } }
+            .map(::showOfPlay).filter { it.title != Unnamed }
+        val yours = followed.map { showAlbum(it) } + listened.map { showAlbum(it).copy(releaseYear = words.playedLately) }
+        val more = if (yours.size >= LibraryShows) emptyList() else {
+            runCatching { topShows(null) }.getOrDefault(emptyList())
+                .filter { show -> yours.none { it.id == show.key } }
+                .take(LibraryShows * 2 - yours.size)
+                .map { show -> showAlbum(show).copy(releaseYear = listOfNotNull(words.popular, showNote(show)).joinToString(" · ")) }
+        }
+        (yours + more).take(limit.coerceAtLeast(1)).also { saveNames() }
+    }
+
+    /** a show you listened to, as well as it's known: from this session, else from what was written down with the play */
+    private fun showOfPlay(play: PlayedLog.Play): Show {
+        val known = showFor(play.showKey)
+        if (known.title != Unnamed) return known
+        val title = play.showTitle ?: memo.find(play.showKey, play.title, null)?.showTitle ?: return known
+        return Show(play.showKey, title, author = play.showAuthor.orEmpty(), image = play.showImage)
+    }
+
+    override suspend fun playlistTracks(playlist: IntegrationPlaylist): List<IntegrationTrack> = io {
+        when (playlist.id) {
+            NewEpisodesPlaylist -> {
+                // with only a show or two followed, each may give more than three, or the row would be too short to show
+                val yours = homeShows()
+                val perShow = maxOf(PerShowOnHome, NewEpisodesOnHome / 2 / yours.size.coerceAtLeast(1))
+                latest(yours, perShow, NewEpisodeDays, NewEpisodesOnHome).map { (show, episode) -> trackOf(episode, show) }
+            }
+            PlayedPlaylist -> listeningHistory(PlayedLogSize).map { it.track }
+            PopularPlaylist -> coroutineScope {
+                val top = runCatching { topShows(null) }.getOrDefault(emptyList()).take(PopularShows)
+                top.map { show -> async { runCatching { quickNewest(show, 1) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
+                    .map { (show, episode) -> trackOf(episode, show) }
+            }
+            else -> emptyList()
+        }.also { saveNames() }
+    }
+
+    /**
+     * A show's episodes, for its row in the Albums tab and for Home's popular row: every one the settings allow, in
+     * their order. Home's row is marked and gets the newest.
+     */
+    override suspend fun albumTracks(album: IntegrationAlbum): List<IntegrationTrack> = io {
+        if (album.id.startsWith(NewestOf)) {
+            return@io newestOf(showFor(album.id.removePrefix(NewestOf)), PerShowOnHome).map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
+        }
+        val feed = loadFeed(album.id) ?: return@io emptyList()
+        val some = feed.episodes.take(episodeLimit.coerceAtMost(ShowPageEpisodes))
+        (if (oldestFirst) some.asReversed() else some).map { trackOf(it, feed.show) }.also { saveNames() }
+    }
+
     /**
      * The episodes played lately. Mochy builds Home's "Because you like" row and its daily picks from a service's
      * history, so these bring more of the shows you're listening to onto Home. Mochy keeps its own history of what
@@ -1189,6 +1306,10 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         }.also { saveNames() }
     }
 
+    /**
+     * What a radio started from search plays. From a show (the big card on top): its newest episodes. From an
+     * episode: the ones that came out after it, then the newest of the other shows you follow, then older ones.
+     */
     override suspend fun recommendations(seedTracks: List<String>, seedArtists: List<String>, limit: Int): List<IntegrationTrack> = io {
         // nothing to start from (Home's daily picks for someone new): the newest episode of each show followed
         if (seedTracks.isEmpty() && seedArtists.isEmpty()) {
@@ -1271,8 +1392,11 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     }
 
     /**
-     * An episode the way Mochy shows a service's song: the show is its artist and its album. That's also all Mochy
-     * hands back when it's played, so the show's name is written down here, to find the episode again by its title.
+     * An episode the way Mochy shows a service's song: the show is its artist. That's also all Mochy hands back when
+     * it's played, so the show's name is written down here, to find the episode again by its title.
+     *
+     * There's no album on purpose. Mochy turns a service song's album into a "View album" row in the player and the
+     * song menus, and that opens Mochy's own album page, which asks YouTube about the show and stays blank.
      */
     private fun trackOf(episode: Episode, show: Show): IntegrationTrack {
         rememberName(show)
@@ -1281,13 +1405,23 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         return IntegrationTrack(
             id = episode.id,
             title = episode.title,
-            artist = show.title,
-            album = show.title,
+            artist = episodeLine(episode, show),
+            album = null,
             durationMs = episode.durationSec?.let { it * 1000L },
             artworkUrl = episode.image ?: show.image,
             shareUrl = episode.link ?: show.link ?: Text.https(episode.audioUrl),
             sourceId = episode.id,
         )
+    }
+
+    /**
+     * The one line mochy shows under a service's song is its artist, so that's where an episode says what it is:
+     * its show, and the day it came out, as a podcast app lists them. Mochy cuts an artist only at "," "&" "feat." and
+     * "ft.", so the show's name stays whole, and [showNamedIn] reads the show back from it when the episode is played.
+     */
+    private fun episodeLine(episode: Episode, show: Show): String {
+        val day = episode.publishedMs?.takeIf { showDays }?.let { Days.label(it, words.locale, now()) } ?: return show.title
+        return show.title + DaySeparator + day
     }
 
     // mochy writes a show's row as "publisher · year": the year's place says whether it's followed, or else its topic.
@@ -1510,7 +1644,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
          * the pack came after. Under a new id Mochy meets it as new and places it everywhere it fits.
          */
         const val Id = "aimdi.mochypodcasts"
-        const val Version = "1.6.0"
+        const val Version = "1.7.0"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1519,6 +1653,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val FieldLimit = "episodes"
         private const val FieldOrder = "order"
         private const val FieldDays = "days"
+        private const val DaySeparator = " · "
 
 
         // storage: which show an episode id's first five letters stand for, where a show's feed is, and the followed shows
@@ -1546,6 +1681,15 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val ChartSize = 50
         private const val HomeGenreShelves = 6
         const val NewEpisodesPlaylist = "podnew"
+        const val PlayedPlaylist = "podplayed"
+        const val PopularPlaylist = "podpopular"
+        private const val NewestOf = "newest:"
+        private const val Unnamed = "Podcast"
+        private const val LibraryShows = 6
+        private const val PopularShows = 12
+        private const val PlayedLogSize = 50
+        private const val GenreEpisodes = 4
+        private const val ShowPageEpisodes = 500
         private const val PerShowInPlaylist = 10
         private const val PlaylistDays = 60L
         private const val PlaylistSize = 100
@@ -1557,8 +1701,6 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val OlderUpNext = 10
         private const val RelatedEpisodes = 10
         private const val ShelfSize = 20
-        private const val ShowEpisodesInSearch = 10
-        private const val ServiceShowEpisodes = 50
         private const val HomeShows = 4
         private const val LeadingShows = 3
         private const val ListenedOnHome = 5

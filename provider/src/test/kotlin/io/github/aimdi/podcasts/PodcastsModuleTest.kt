@@ -571,14 +571,14 @@ class PodcastsModuleTest {
         val found = module.search("tidepool radio", 25).tracks
         // mochy plays two episodes by their titles, the way it does next to the music catalog
         for (t in listOf(found[2], found[0])) {
-            val r = module.resolve(TrackQuery(t.title, listOf(t.artist), t.album, t.durationMs), emptyMap())
+            val r = module.resolve(TrackQuery(t.title, mochyArtists(t.artist), t.album, t.durationMs), emptyMap())
             assertTrue(r is ResolveResult.Found)
         }
         // a song that isn't an episode isn't written down
         module.resolve(TrackQuery("Bohemian Rhapsody", listOf("Queen"), "A Night at the Opera", 354_000), emptyMap())
         val history = module.listeningHistory(16)
         assertEquals(listOf(found[0].title, found[2].title), history.map { it.track.title })
-        assertEquals("Tidepool Radio", history.first().track.artist)
+        assertEquals("Tidepool Radio", history.first().track.artist.substringBefore(" · "))
         assertNotNull(history.first().playedAtMs)
         // it's kept over a restart, and what home asks next for it is the rest of the show
         val (again, _) = module(FakeHost.withDirectory(saved))
@@ -717,8 +717,11 @@ class PodcastsModuleTest {
         assertEquals("i1500000001", found.albums.first().id)
         val episode = found.tracks.first()
         assertEquals("Kelp Forests at Night", episode.title)
-        assertEquals("Tidepool Radio", episode.artist)
-        assertEquals("Tidepool Radio", episode.album)
+        // the line under it: its show and the day it came out
+        assertEquals("Tidepool Radio", episode.artist.substringBefore(" · "))
+        assertTrue(episode.artist, episode.artist.endsWith("Jun 2025"))
+        // no album: mochy would offer "View album" for it, which opens its own album page, blank for a show
+        assertNull(episode.album)
         assertEquals(3_723_000L, episode.durationMs)
         // no show is called just "tidepool", so there's no big card on top
         assertTrue(found.artists.isEmpty())
@@ -754,6 +757,49 @@ class PodcastsModuleTest {
         assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), found.tracks.take(4).map { it.title })
         // tapping a show in the list searches its name and publisher: that lands on the show too
         assertEquals("Tidepool Radio", module.search("Tidepool Radio Harbor Audio", 20).artists.single().name)
+    }
+
+    @Test
+    fun aShowsNameGivesItsWholeListLikeItsOwnPage() = runBlocking {
+        val (module, _) = module()
+        module.onFields(mapOf("order" to "oldest"))
+        val found = module.search("Tidepool Radio Harbor Audio", 25)
+        // every episode, in the order the settings ask for, before anything else search found
+        assertEquals(listOf("Low Tide", "Barnacles & Other Roommates", "The Limpet's Commute", "Kelp Forests at Night"), found.tracks.take(4).map { it.title })
+        // the show itself comes first among the shows
+        assertEquals("Tidepool Radio", found.albums.first().name)
+        assertTrue(found.tracks.none { it.album != null })
+    }
+
+    @Test
+    fun anEpisodePlaysByItsShowAloneWithNoAlbum() = runBlocking {
+        val (module, _) = module()
+        val episode = module.search("tidepool radio", 25).tracks.first { it.title == "Low Tide" }
+        // what mochy hands back for it now: title, the show as artist, nothing as album
+        val found = module.resolve(TrackQuery(episode.title, mochyArtists(episode.artist), null, episode.durationMs), emptyMap())
+        assertEquals("https://cdn.example/tidepool/1.mp3", (found as ResolveResult.Found).stream.url)
+    }
+
+    @Test
+    fun genresFillTheGridOnTheSearchPage() = runBlocking {
+        val (module, host) = module()
+        val genres = module.categories()
+        assertEquals(AppleDirectory.Genres.size, genres.size)
+        val comedy = genres.first { it.title == "Comedy" }
+        assertEquals("Comedy", comedy.query)
+        assertEquals(0xFFF5A524, comedy.colorHex)
+        // the tile's pictures: shows only, from the chart, without any feed
+        val tile = module.search("Comedy", 6)
+        assertEquals(listOf("Tidepool Radio", "Tide Tables After Dark", "The Morning Ferry"), tile.albums.map { it.name })
+        assertTrue(tile.tracks.isEmpty())
+        assertTrue(host.asked.none { it == FakeHost.Feed })
+        // the tapped tile: the chart, with the newest episode of the first few shows
+        val page = module.search("comedy", 25)
+        assertEquals("Tidepool Radio", page.albums.first().name)
+        assertEquals("Kelp Forests at Night", page.tracks.first().title)
+        assertEquals(1, host.asked.count { "genre=1303" in it })
+        // once its chart is in, the tile has a picture of its own
+        assertNotNull(module.categories().first { it.title == "Comedy" }.artworkUrl)
     }
 
     @Test
@@ -814,7 +860,7 @@ class PodcastsModuleTest {
         // the directory's short list stands in for the feed
         assertEquals("Tidepool Radio", found.artists.single().name)
         assertEquals("Kelp Forests at Night", found.tracks.first().title)
-        assertEquals("Tidepool Radio", found.tracks.first().artist)
+        assertEquals("Tidepool Radio", found.tracks.first().artist.substringBefore(" · "))
         // and the feed keeps loading, so the show opens with every episode once it's in
         Thread.sleep(1_800)
         host.routes.removeAt(0)
@@ -950,7 +996,7 @@ class PodcastsModuleTest {
         // one show followed: all four of its episodes, since mochy leaves out a row of fewer than four
         assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), newest.map { it.title })
         // the show you follow isn't offered to you again among the popular ones
-        assertTrue(followed.drop(1).flatMap { it.albums }.none { it.id == "i1500000001" })
+        assertTrue(followed.drop(1).flatMap { it.albums }.none { it.id.substringAfter(':') == "i1500000001" })
     }
 
     @Test
@@ -958,34 +1004,66 @@ class PodcastsModuleTest {
         val saved = HashMap<String, String>()
         val (module, _) = module(FakeHost.withDirectory(saved))
         val episode = module.search("tidepool radio", 25).tracks.first()
-        assertTrue(module.resolve(TrackQuery(episode.title, listOf(episode.artist), episode.album, episode.durationMs), emptyMap()) is ResolveResult.Found)
+        assertTrue(module.resolve(TrackQuery(episode.title, mochyArtists(episode.artist), episode.album, episode.durationMs), emptyMap()) is ResolveResult.Found)
 
         // after a restart, with nothing followed, Home's first row is what's new in the show you listened to
         val (again, _) = module(FakeHost.withDirectory(saved))
         val shelves = again.personalizedShelves()
         assertEquals("New episodes", shelves.first().title)
         assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), again.playlistTracks(shelves.first().playlists.single()).map { it.title })
-        assertEquals("From shows you listen to", again.playlists(200).single().description)
-        // it isn't followed by that: the service page's shows are still only the ones you chose
-        assertTrue(again.savedAlbums(200).isEmpty())
+        assertEquals("From shows you listen to", again.playlists(200).first { it.id == PodcastsModule.NewEpisodesPlaylist }.description)
+        // it isn't followed by that, but the library lists it after the ones you follow, by name and cover even now
+        val library = again.savedAlbums(200)
+        assertEquals("Tidepool Radio", library.first().name)
+        assertEquals("Played lately", library.first().releaseYear)
+        assertNotNull(library.first().artworkUrl)
+        assertTrue(again.items.isEmpty())
         assertEquals(listOf("Kelp Forests at Night"), again.recommendations(emptyList(), emptyList(), 12).map { it.title })
 
         again.addLink("1500000001")
-        assertEquals("From shows you follow", again.playlists(200).single().description)
+        assertEquals("From shows you follow", again.playlists(200).first { it.id == PodcastsModule.NewEpisodesPlaylist }.description)
+        assertEquals("✓ Following", again.savedAlbums(200).first().releaseYear)
     }
 
     @Test
-    fun theServicePageListsYourShowsAndWhatIsNew() = runBlocking {
+    fun theServicePageIsAPodcastLibrary() = runBlocking {
         val (module, _) = module()
-        assertTrue(module.playlists(200).isEmpty())
-        assertTrue(module.savedAlbums(200).isEmpty())
+        // before anything is followed or played: popular shows to start from, and a playlist of what's new in them
+        val fresh = module.savedAlbums(200)
+        assertEquals(listOf("Tidepool Radio", "Tide Tables After Dark", "The Morning Ferry"), fresh.map { it.name })
+        assertTrue(fresh.all { it.releaseYear!!.startsWith("Popular") })
+        assertEquals(listOf(PodcastsModule.PopularPlaylist), module.playlists(200).map { it.id })
+        assertEquals("Kelp Forests at Night", module.playlistTracks(module.playlists(200).single()).first().title)
+
+        // a show's row opens with every one of its episodes
+        assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), module.albumTracks(fresh.first()).map { it.title })
+
+        // playing one adds what you played
+        val played = module.albumTracks(fresh.first()).last()
+        assertTrue(module.resolve(TrackQuery(played.title, mochyArtists(played.artist), played.album, played.durationMs), emptyMap()) is ResolveResult.Found)
+        assertEquals(listOf(PodcastsModule.NewEpisodesPlaylist, PodcastsModule.PlayedPlaylist, PodcastsModule.PopularPlaylist), module.playlists(200).map { it.id })
+        assertEquals(listOf("Low Tide"), module.playlistTracks(module.playlists(200)[1]).map { it.title })
+
+        // following puts the show first, marked
         module.addLink("1500000001")
         val shows = module.savedAlbums(200)
-        assertEquals(listOf("Tidepool Radio"), shows.map { it.name })
-        assertEquals("Kelp Forests at Night", module.albumTracks(shows.single()).first().title)
-        val newest = module.playlists(200).single()
-        assertEquals("New episodes", newest.name)
-        assertEquals(4, module.playlistTracks(newest).size)
+        assertEquals("Tidepool Radio", shows.first().name)
+        assertEquals("✓ Following", shows.first().releaseYear)
+        assertEquals(1, shows.count { it.id == "i1500000001" })
+        assertEquals("Kelp Forests at Night", module.albumTracks(shows.first()).first().title)
+        assertEquals(4, module.playlistTracks(module.playlists(200).first()).size)
+    }
+
+    @Test
+    fun aShowsListFollowsTheSettings() = runBlocking {
+        val (module, _) = module()
+        val show = com.mochyy.mochymusic.module.IntegrationAlbum(id = "i1500000001", name = "Tidepool Radio", artist = "Harbor Audio")
+        module.onFields(mapOf("episodes" to "50", "order" to "oldest"))
+        assertEquals(listOf("Low Tide", "Barnacles & Other Roommates", "The Limpet's Commute", "Kelp Forests at Night"), module.albumTracks(show).map { it.title })
+        // home's row of popular shows takes the newest of each whatever the order
+        val home = module.personalizedShelves().single { it.id == "top" }
+        assertEquals("Kelp Forests at Night", module.albumTracks(home.albums.first()).first().title)
+        assertEquals(3, module.albumTracks(home.albums.first()).size)
     }
 
     @Test
@@ -997,6 +1075,30 @@ class PodcastsModuleTest {
         val fromEpisode = module.recommendations(seedTracks = listOf(lowTide), limit = 10)
         assertEquals(listOf("Barnacles & Other Roommates", "The Limpet's Commute", "Kelp Forests at Night"), fromEpisode.map { it.title })
     }
+
+    @Test
+    fun anEpisodeSaysItsShowAndDayAndStillPlaysAfterARestart() = runBlocking {
+        val saved = HashMap<String, String>()
+        val (module, _) = module(FakeHost.withDirectory(saved))
+        val show = com.mochyy.mochymusic.module.IntegrationAlbum(id = "i1500000001", name = "Tidepool Radio", artist = "Harbor Audio")
+        val list = module.albumTracks(show)
+        assertEquals(4, list.size)
+        assertTrue(list.map { it.artist }.toString(), list.all { it.artist.startsWith("Tidepool Radio · ") })
+        assertTrue(list.last().artist.endsWith("2025"))
+        // mochy cuts the line at "&" and "," only: the day stays on the show's name, and the episode still plays
+        val episode = list[1]
+        val (again, _) = module(FakeHost.withDirectory(saved))
+        val found = again.resolve(TrackQuery(episode.title, mochyArtists(episode.artist), null, episode.durationMs), emptyMap())
+        assertTrue(found.toString(), found is ResolveResult.Found)
+        assertEquals(episode.title, (found as ResolveResult.Found).stream.matched?.title)
+        // with the day turned off it's the show alone
+        module.onFields(mapOf("days" to "false"))
+        assertEquals("Tidepool Radio", module.albumTracks(show).first().artist)
+    }
+
+    /** how mochy turns a service track's artist line into the song's artists */
+    private fun mochyArtists(line: String): List<String> =
+        line.split(",", "&", "feat.", "ft.").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(line) }
 
     // ---- what mochy checks before it lets the pack in ----
 

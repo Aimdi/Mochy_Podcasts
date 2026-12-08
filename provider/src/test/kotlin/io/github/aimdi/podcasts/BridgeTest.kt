@@ -99,10 +99,13 @@ class BridgeTest {
         assertEquals("https://cdn.example/tidepool/1.mp3", (played as ResolveResult.Found).stream.url)
         // what was played comes back as the service's history, which home builds its "because you like" row from
         assertEquals(listOf("Low Tide"), module.listeningHistory(16).map { it.track.title })
-        // the service's own page: your shows and what's new in them
+        // the service's own page: your shows first, and what's new in them, what you played and what's popular
         module.addLink("1500000001")
-        assertEquals(listOf("Tidepool Radio"), module.savedAlbums(200).map { it.name })
-        assertEquals(4, module.playlistTracks(module.playlists(200).single()).size)
+        assertEquals("Tidepool Radio", module.savedAlbums(200).first().name)
+        assertEquals(listOf("New episodes", "Recently played", "Popular now"), module.playlists(200).map { it.name })
+        assertEquals(4, module.playlistTracks(module.playlists(200).first()).size)
+        // and the genres for the grid on the search page
+        assertTrue(module.categories().any { it.title == "Comedy" })
         module.close()
     }
 

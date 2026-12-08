@@ -14,7 +14,8 @@ Search for shows, browse the charts, follow the ones you like and play their epi
 1. **Add the pack.** In Mochy open **Settings → Modules → Module packs** and add `mochy-podcasts-<version>.mochypck` from this repository's [Releases](https://github.com/aimdi/mochy_podcasts/releases/latest), or paste `https://github.com/aimdi/mochy_podcasts` there and Mochy fetches the newest release itself (and tells you about updates). Mochy says it's a community pack. Tap add.
 2. **Let episodes play.** Open **Settings → App Manager → Stream** and drag **Podcasts** to the **top**, above "InnerTube Catalog & Streams". Mochy asks the sources in that list from the top and stops at YouTube Music's, so without this an episode YouTube doesn't have won't play. Music isn't slowed down: Podcasts says "not mine" to a song at once, without going online.
 3. **Let episodes follow episodes.** In **App Manager → Up next**, drag **Podcasts** to the top too. After an episode, the next one plays (the one that came out after it, then the newest of your other shows); after a song Podcasts steps aside and the music goes on as before.
-4. Optional: in **App Manager → Share links**, put Podcasts above YouTube Music, so sharing an episode copies the episode's own link.
+4. Optional: in **App Manager → Download**, drag **Podcasts** to the top as well, so episodes can be saved for listening offline. Downloads have their own list in Mochy, and the same thing as in step 2 happens there.
+5. Optional: in **App Manager → Share links**, put Podcasts above YouTube Music, so sharing an episode copies the episode's own link.
 
 Mochy puts Podcasts into **Search** and **Home & algorithm** by itself (below your music). Check they're there in App Manager if you don't see it.
 
@@ -22,11 +23,48 @@ Already had an older version of this pack? From 1.6.0 it has a new name inside M
 
 ## Where Podcasts shows up
 
-- **Search:** type something and press search. Above the result kinds (Songs, Videos, Albums, ...) there's a row with **YouTube Music** and **Podcasts**: tap **Podcasts**. Episodes are under the songs heading, starting with the three newest of the show that matches best (ten for a show you typed the exact name of, which also gets the big card on top), shows under the albums heading. Under each show it says **✓ Following**, or its topic.
-  - Tapping a show searches for it again, and Mochy opens every new search on YouTube Music: tap **Podcasts** once more. (If you mostly search for podcasts, put Podcasts first under App Manager → Search. A small change to Mochy that keeps you on Podcasts is in [`mochy-patches/`](mochy-patches/).)
-- **Home:** below your music, a row of **new episodes** from the shows you follow (until you follow one: from the shows you've listened to) and a row of **popular shows**. After you've listened to a few episodes Mochy may add a "Because you like …" row.
-- **Its own page:** Settings → Modules → **Podcasts**. **Albums** lists the shows you follow, **Playlists** has their newest episodes, **Module settings** is where you follow shows and change the settings. Don't use the import buttons there: they try to turn episodes into YouTube Music songs.
-- **Library:** Mochy's Library tabs are fixed by the app, and a pack can't add one. Your podcasts live in the three places above.
+### Your podcast library (like AntennaPod's subscriptions)
+
+**Settings → Modules → Podcasts → Open integration.** This is the pack's own page, with two tabs:
+
+- **Albums** are your shows. The ones you follow come first (marked **✓ Following**), then the ones you've listened to (**Played lately**), and while the list is short, popular shows (**Popular · News**, ...). **Tap a show to see its episodes** with their dates, newest first (or oldest first, see Settings). Tap an episode to play it.
+- **Playlists** has **New episodes** (the newest of your shows, newest on top), **Recently played** (the last 50 episodes you started) and **Popular now** (the newest episode of each of the top shows).
+- Don't tap **Import to Mochy** there: it tries to turn episodes into YouTube Music songs and drops the ones it can't find.
+
+### Search
+
+Type a show or a topic and press search. Above the result kinds (Songs, Videos, Albums, ...) there's a row with **YouTube Music** and **Podcasts**: tap **Podcasts**.
+
+- Episodes are under the songs heading, shows under the albums heading. Under each show it says **✓ Following**, or its topic.
+- Type a show's **exact name** and you get the show on the big card and its **whole episode list** under **Music** (Mochy's word for songs).
+- Type a **topic** such as `Comedy`, `News` or `True Crime` and you get that topic's top shows and their newest episodes.
+- Tapping a show runs a new search for it, and Mochy opens every new search on its first search source. So tap **Podcasts** once more, or use **podcast mode** below.
+
+### Podcast mode (optional)
+
+If you mostly listen to podcasts, open **Settings → App Manager → Search** and drag **Podcasts** above YouTube Music. Then:
+
+- tapping a show in the results opens its episodes straight away,
+- the empty Search page shows a grid of podcast topics (Comedy, News, True Crime, ...), each opening that topic's top shows,
+- music is still one tap away on the **YouTube Music** chip.
+
+### Home
+
+Below your music: a row of **new episodes** from the shows you follow (until you follow one: from the shows you've listened to) and a row of **popular shows**. After you've listened to a few episodes Mochy may add a "Because you like …" row.
+
+### Library
+
+Mochy's Library tabs are fixed by the app, and a pack can't add one. Your podcast library is the page described at the top.
+
+### Listening
+
+Under each episode's title it says its show and the day it came out (turn the day off in Settings below). Mochy's own player has what a podcast app needs:
+
+- **Speed:** player → ⋮ menu → **Playback speed and tempo**. "Save for this song only" keeps a speed for one episode.
+- **Sleep timer:** player → ⋮ menu → **Sleep timer**, also "stop when this one ends".
+- **Skip silence:** Settings → Playback → **Skip silence**.
+- **Download:** episodes save for offline like songs do, once Podcasts is on top of the Download list (step 4 of the setup).
+- **Up next:** after an episode, the next one of its show plays, then the newest of your other shows (step 3 of the setup).
 
 ## Following a show
 
@@ -45,7 +83,7 @@ Moving from another podcast app? Export its OPML file and add that file there.
 | Country | Which country's charts and search results you see. "Automatic" follows the app. |
 | Episodes per show | How many episodes a show lists on the Podcasts page: 50, 100, 300, 1000 or all of them. A shorter list opens faster. |
 | Episode order | Newest first or oldest first. |
-| Show each episode's date | Mochy has no line for a date, so the pack puts it where a song's artist goes. Turn it off if you scrobble what you play, so the date isn't sent as the artist. |
+| Show each episode's date | Mochy has no line for a date, so the pack puts it after the show's name, where a song's artist goes ("Tidepool Radio · 3 Jun"). Turn it off if you scrobble what you play, so the date isn't sent as part of the artist. |
 
 ## Where the data comes from
 
@@ -67,7 +105,8 @@ The pack runs in Mochy's sandbox for community packs. It cannot touch files, and
 Mochy is a music player, and a pack can only fill in what Mochy asks for. These are decided by the app:
 
 - **No resume.** Mochy does not remember where you stopped in an episode, except for the one that was playing when you closed the app. It has no "played" mark either.
-- **Music wording and no show page.** Mochy shows a service's results under its own music headings (songs, albums), and tapping a show runs a new search rather than opening a page.
+- **Music wording.** Mochy shows a service's results under its own music headings (songs, albums, "Music").
+- **Show pages live on the pack's page.** Tapping a show in search runs a new search rather than opening a page, and an episode's "View album" can only open YouTube Music albums. So episodes have no album link (up to 1.6.0 that menu item opened an empty page), and a show's full episode list is on Settings → Modules → Podcasts → Open integration, or a search for its exact name.
 - **YouTube first.** Before playing an episode from Podcasts, Mochy looks for it on YouTube Music. A podcast that is also on YouTube may play from there.
 - **The setup steps above.** Mochy files a newly added pack under YouTube Music in the Stream and Up next lists, where it isn't asked. That's why those two drags are needed. [`mochy-patches/`](mochy-patches/) has the one-line change to Mochy that would make them unnecessary.
 - **No whole-catalog mode any more.** Up to 1.5.7 the pack could also replace YouTube Music as Mochy's entire catalog. Mochy picks its catalog by the order of the module list, which moves with the Stream list, so with that mode in the pack, step 2 turned Mochy podcast-only. It was taken out so step 2 is safe.
