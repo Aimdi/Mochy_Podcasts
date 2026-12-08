@@ -1192,6 +1192,8 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     override suspend fun recommendations(seedTracks: List<String>, seedArtists: List<String>, limit: Int): List<IntegrationTrack> = io {
         // nothing to start from (Home's daily picks for someone new): the newest episode of each show followed
         if (seedTracks.isEmpty() && seedArtists.isEmpty()) {
+            // up next after a song that isn't an episode: nothing, so the music goes on with music
+            if (now() - notAnEpisodeAt < NotAnEpisodeWindowMs) return@io emptyList()
             return@io latest(homeShows().take(MaxFollowedOnHome), 1, NewEpisodeDays, limit)
                 .map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
         }
@@ -1215,12 +1217,22 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      */
     override suspend fun matchTrackLink(title: String, artists: List<String>, album: String?, durationMs: Long?, isrc: String?): String? = io {
         val track = TrackQuery(title, artists, album = album, durationMs = durationMs)
-        val key = showNamedIn(track) ?: return@io null
+        val key = showNamedIn(track) ?: run {
+            notAnEpisodeAt = now()
+            return@io null
+        }
         val (episode, show) = runCatching { findByTitle(key, track) }.getOrNull() ?: return@io null
         val link = episode.link ?: show.link ?: Text.https(episode.audioUrl)
         idInLink(link)?.let { linkSeeds[it] = episode.id }
         link
     }
+
+    /**
+     * When the time a song that isn't an episode was matched. Up next asks for a link first and then for what comes
+     * after it; for a song Podcasts doesn't know that second question comes with no seed, the same as Home's daily
+     * picks. Answered with new episodes, podcasts would pile into a queue of music.
+     */
+    @Volatile private var notAnEpisodeAt = 0L
 
     // what Mochy reads as a track's id in a link: apple's ?i=, else the link's last part. kept to find the episode again
     private val linkSeeds = ConcurrentHashMap<String, String>()
@@ -1490,9 +1502,15 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
     companion object {
-        /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
-        const val Id = "aimdi.podcasts"
-        const val Version = "1.5.7"
+        /**
+         * The same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ.
+         * It was "aimdi.podcasts" up to 1.5.7. Mochy 10.1, when it first sets up its search and home stacks after an
+         * update, marks every module already installed as seen without putting it in them, and never places a seen one
+         * later. A Podcasts installed before that update never got a search chip or a row on Home, whatever version of
+         * the pack came after. Under a new id Mochy meets it as new and places it everywhere it fits.
+         */
+        const val Id = "aimdi.mochypodcasts"
+        const val Version = "1.6.0"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1544,6 +1562,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val HomeShows = 4
         private const val LeadingShows = 3
         private const val ListenedOnHome = 5
+        private const val NotAnEpisodeWindowMs = 5_000L
         private const val MaxPlayedLooked = 50
         private const val TopLeaderEpisodes = 3
         private const val FeedWaitMs = 4_000L

@@ -921,6 +921,20 @@ class PodcastsModuleTest {
     }
 
     @Test
+    fun afterASongUpNextGetsNoEpisodesEvenWithShowsFollowed() = runBlocking {
+        val (module, _) = module()
+        var time = Text.dateMillis("Thu, 05 Jun 2025 09:00:00 GMT")!!
+        module.now = { time }
+        module.addLink("1500000001")
+        // what mochy does when a song ends with Podcasts in up next: a link for it, and with none, recommendations without a seed
+        assertNull(module.matchTrackLink("Espresso", listOf("Sabrina Carpenter"), "Short n' Sweet", 175_000L, null))
+        assertTrue(module.recommendations(seedTracks = emptyList(), limit = 20).isEmpty())
+        // Home's daily picks, asked on their own, still get the newest episode of each show followed
+        time += 10_000
+        assertEquals(listOf("Kelp Forests at Night"), module.recommendations(emptyList(), emptyList(), 12).map { it.title })
+    }
+
+    @Test
     fun homeGetsTopShowsUntilYouFollowSome() = runBlocking {
         val (module, _) = module()
         val shelves = module.personalizedShelves()
@@ -989,12 +1003,12 @@ class PodcastsModuleTest {
     @Test
     fun theModuleSaysWhatThePackSays() {
         val spec = java.io.File(System.getProperty("pack.spec")).readText()
-        val module = PodcastsModule()
+        val module = PodcastsService()
         // mochy turns a community provider away when its id isn't the one the pack listed
         assertTrue(spec.contains("\"id\": \"${module.info.id}\""))
         assertTrue(spec.contains("\"version\": \"${module.info.version}\""))
-        assertTrue(spec.contains("\"entryClass\": \"${PodcastsModule::class.java.name}\""))
-        assertEquals(setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource, ModuleFeature.Integration), module.adds)
+        assertTrue(spec.contains("\"entryClass\": \"${PodcastsService::class.java.name}\""))
+        assertEquals(setOf(ModuleFeature.AudioSource, ModuleFeature.Integration), module.adds)
         assertTrue(Regex("^[a-z0-9][a-z0-9._-]{0,63}$").matches(module.info.id))
         assertEquals(setOf("country", "episodes", "order", "days"), module.fields.map { it.id }.toSet())
         module.fields.forEach { field -> assertTrue(field.id, field.options.isEmpty() || field.options.any { it.id == field.default }) }

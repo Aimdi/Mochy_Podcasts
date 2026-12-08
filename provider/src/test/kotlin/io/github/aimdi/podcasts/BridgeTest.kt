@@ -13,6 +13,7 @@ import com.mochyy.mochymusic.module.catalog.SongItem
 import com.mochyy.mochymusic.module.catalog.WatchEndpoint
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,16 +23,23 @@ import org.junit.Test
  */
 class BridgeTest {
 
+    // what the pack hands mochy (pack.json's entryClass)
     private fun open(host: FakeHost = FakeHost.withDirectory()): BridgedModule =
+        BridgedModule.open(ModuleSide(), PodcastsService::class.java.name).also { it.attach(host) }
+
+    // the catalog underneath, which the pack no longer hands over
+    private fun openCore(host: FakeHost = FakeHost.withDirectory()): BridgedModule =
         BridgedModule.open(ModuleSide(), PodcastsModule::class.java.name).also { it.attach(host) }
 
     @Test
-    fun mochySeesACatalogWithSettingsAndAList() {
+    fun mochySeesAServiceAndASourceButNoCatalog() {
         val module = open()
         assertEquals(PodcastsModule.Id, module.info.id)
         assertEquals(PodcastsModule.Version, module.info.version)
-        assertEquals(setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource, ModuleFeature.Integration), module.adds)
-        assertTrue(module.supportsCatalog)
+        assertEquals(setOf(ModuleFeature.AudioSource, ModuleFeature.Integration), module.adds)
+        // mochy takes the first catalog in its list for the whole app, and the list follows the stream order Podcasts
+        // has to lead for episodes to play: as a catalog it would take the music away from search and home
+        assertFalse(module.supportsCatalog)
         // what puts Podcasts in search's chips and under Home next to the music catalog
         assertTrue(module.supportsServiceIntegration)
         // mochy only lists a service that says it's signed in; podcasts need no account, so the answer is always yes
@@ -45,7 +53,7 @@ class BridgeTest {
 
     @Test
     fun aWholeListeningSessionCrossesTheBridge() = runBlocking {
-        val module = open()
+        val module = openCore()
         module.onFields(mapOf("country" to "auto", "episodes" to "300", "order" to "newest"))
 
         val home = module.home()
@@ -95,6 +103,18 @@ class BridgeTest {
         module.addLink("1500000001")
         assertEquals(listOf("Tidepool Radio"), module.savedAlbums(200).map { it.name })
         assertEquals(4, module.playlistTracks(module.playlists(200).single()).size)
+        module.close()
+    }
+
+    @Test
+    fun aSongThatIsNotAnEpisodePassesWithoutARequest() = runBlocking {
+        val host = FakeHost.withDirectory()
+        val module = open(host)
+        // at the top of the stream list Podcasts is asked about every song first, so music has to pass at once
+        val before = host.asked.size
+        val answer = module.resolve(TrackQuery("Espresso", listOf("Sabrina Carpenter"), album = "Short n' Sweet", durationMs = 175_000L), emptyMap())
+        assertFalse(answer is ResolveResult.Found)
+        assertEquals(before, host.asked.size)
         module.close()
     }
 }

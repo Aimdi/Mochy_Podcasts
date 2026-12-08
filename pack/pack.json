@@ -1,8 +1,8 @@
 {
   "id": "io.github.aimdi.podcasts",
   "name": "Mochy Podcasts",
-  "version": "1.5.7",
-  "versionCode": 18,
+  "version": "1.6.0",
+  "versionCode": 19,
   "description": "Podcasts next to your music: a Podcasts chip in search, new episodes of the shows you follow on Home, and every episode played straight from its show's feed with all of Mochy's audio features. No account, no key.",
   "author": "aimdi",
   "sourceUrl": "https://github.com/aimdi/mochy_podcasts",
@@ -12,12 +12,12 @@
   "banner": "banner.png",
   "providers": [
     {
-      "id": "aimdi.podcasts",
+      "id": "aimdi.mochypodcasts",
       "name": "Podcasts",
       "displayName": "Podcasts",
-      "description": "Podcasts as a service next to your music catalog (search chip, Home shelves), or as the whole catalog: shows are albums, episodes are songs. Search and charts from Apple's public podcast directory, episodes straight from each show's RSS feed.",
-      "capabilities": ["catalog", "search", "home", "artist", "album", "playlist", "radio", "audio"],
-      "entryClass": "io.github.aimdi.podcasts.PodcastsModule",
+      "description": "Podcasts next to your music: a Podcasts chip in search, new episodes on Home, and episodes played straight from each show's RSS feed. Search and charts from Apple's public podcast directory.",
+      "capabilities": ["search", "home", "radio", "audio"],
+      "entryClass": "io.github.aimdi.podcasts.PodcastsService",
       "defaultPriority": 100,
       "requiresAccount": false,
       "enabledByDefault": true,

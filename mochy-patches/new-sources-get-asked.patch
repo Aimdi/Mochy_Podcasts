@@ -1,0 +1,20 @@
+diff --git a/app/src/main/kotlin/com/mochyy/mochymusic/modules/SourceModules.kt b/app/src/main/kotlin/com/mochyy/mochymusic/modules/SourceModules.kt
+index 8cbc2069..5ff0ab4b 100644
+--- a/app/src/main/kotlin/com/mochyy/mochymusic/modules/SourceModules.kt
++++ b/app/src/main/kotlin/com/mochyy/mochymusic/modules/SourceModules.kt
+@@ -267,11 +267,13 @@ class SourceModules @Inject constructor(
+         slotIn(installed, _downloadOrder.value, ::setDownloadOrder)
+     }
+ 
+-    // a module installed since goes into an order just ahead of youtube
++    // a module installed since goes into an order just ahead of youtube, and ahead of the catalog pack, which plays through
++    // youtube's place: the walk stops there, so a module behind it would never be asked
+     private fun slotIn(installed: List<String>, current: List<String>, save: (List<String>) -> Unit) {
+         val missing = installed.filter { it !in current }
+         if (missing.isEmpty()) return
+-        val at = current.indexOf(YouTubeId).let { if (it < 0) current.size else it }
++        val catalog = CatalogBackend.activeModuleId
++        val at = current.indexOfFirst { it == YouTubeId || (catalog != null && it == catalog) }.let { if (it < 0) current.size else it }
+         save(current.take(at) + missing + current.drop(at))
+     }
+ 
