@@ -478,10 +478,10 @@ class PodcastsModuleTest {
         // the genre of a show you follow gets its shelf before the usual ones
         assertEquals("Science", home.sections[3].title)
 
-        // after a quiet year the row still says where the show stands
+        // after a quiet year the row still says where the show stands, with enough episodes that mochy shows it
         time += 400L * 24 * 3600 * 1000
         module.trimMemory()
-        assertEquals(listOf("Kelp Forests at Night"), module.home().sections[0].items.map { it.title })
+        assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates"), module.home().sections[0].items.map { it.title })
     }
 
     @Test
@@ -557,7 +557,7 @@ class PodcastsModuleTest {
 
         val home = module.home()
         assertEquals(listOf("New episodes", "Your shows", "Top shows"), home.sections.take(3).map { it.title })
-        assertEquals("Kelp Forests at Night", home.sections[0].items.single().title)
+        assertEquals("Kelp Forests at Night", home.sections[0].items.first().title)
 
         // it's still followed after a restart, and gone once removed
         val (again, _) = module(FakeHost.withDirectory(saved))
@@ -724,6 +724,18 @@ class PodcastsModuleTest {
     }
 
     @Test
+    fun sharingAnEpisodeGivesItsOwnLinkAndMusicIsLeftToYouTube() = runBlocking {
+        val (module, host) = module()
+        module.search("tidepool radio", 20)
+        val link = module.matchTrackLink("Kelp Forests at Night", listOf("Tidepool Radio"), "Tidepool Radio", 3_723_000L, null)
+        assertTrue(link!!.startsWith("https://"))
+        assertFalse("youtube" in link)
+        val before = host.asked.size
+        assertNull(module.matchTrackLink("Espresso", listOf("Sabrina Carpenter"), "Short n' Sweet", 175_000L, null))
+        assertEquals(before, host.asked.size)
+    }
+
+    @Test
     fun homeGetsTopShowsUntilYouFollowSome() = runBlocking {
         val (module, _) = module()
         val shelves = module.personalizedShelves()
@@ -736,7 +748,8 @@ class PodcastsModuleTest {
         val followed = module.personalizedShelves()
         assertEquals("New episodes", followed.first().title)
         val newest = module.playlistTracks(followed.first().playlists.single())
-        assertEquals("Kelp Forests at Night", newest.first().title)
+        // one show followed: all four of its episodes, since mochy leaves out a row of fewer than four
+        assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), newest.map { it.title })
         // the show you follow isn't offered to you again among the popular ones
         assertTrue(followed.drop(1).flatMap { it.albums }.none { it.id == "i1500000001" })
     }

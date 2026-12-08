@@ -34,7 +34,7 @@ class BridgeTest {
         assertTrue(module.supportsCatalog)
         // what puts Podcasts in search's chips and under Home next to the music catalog
         assertTrue(module.supportsServiceIntegration)
-        assertEquals(setOf(IntegrationCapability.Search, IntegrationCapability.MadeForYou), module.integrationCapabilities)
+        assertEquals(setOf(IntegrationCapability.Search, IntegrationCapability.MadeForYou, IntegrationCapability.LinkCopy), module.integrationCapabilities)
         assertEquals(listOf("country", "episodes", "order", "days"), module.fields.map { it.id })
         assertEquals("Shows you follow", module.itemsLabel)
         assertEquals(null, module.signIn)

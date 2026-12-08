@@ -95,9 +95,11 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
 
     /**
      * What makes Podcasts usable next to YouTube Music: Mochy only ever uses one catalog, but every service with
-     * Search becomes a chip in search, and every one with MadeForYou adds its shelves under Home.
+     * Search becomes a chip in search, and every one with MadeForYou adds its shelves under Home. LinkCopy lets
+     * sharing an episode give the episode's own link instead of a YouTube one, once Podcasts is above the catalog under Share.
      */
-    override val integrationCapabilities: Set<IntegrationCapability> = setOf(IntegrationCapability.Search, IntegrationCapability.MadeForYou)
+    override val integrationCapabilities: Set<IntegrationCapability> =
+        setOf(IntegrationCapability.Search, IntegrationCapability.MadeForYou, IntegrationCapability.LinkCopy)
 
     /** the clock, so a test can make an hour pass */
     internal var now: () -> Long = System::currentTimeMillis
@@ -493,8 +495,8 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         val recent = loaded.flatMap { feed ->
             feed.episodes.take(perShow).filter { (it.publishedMs ?: 0L) >= since }.map { feed.show to it }
         }
-        // a quiet month still shows where each show stands
-        val picked = recent.ifEmpty { loaded.mapNotNull { feed -> feed.episodes.firstOrNull()?.let { feed.show to it } } }
+        // a quiet month still shows where each show stands: mochy hides a row of fewer than four, so older ones fill it up
+        val picked = if (recent.size >= FullRow) recent else (recent + loaded.flatMap { feed -> feed.episodes.take(perShow).map { feed.show to it } }).distinctBy { it.second.id }
         picked.sortedByDescending { (_, episode) -> episode.publishedMs ?: 0L }.take(limit)
     }
 
@@ -955,6 +957,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      * came out; everywhere else, where episodes of many shows sit together, it's the show's name and then the day.
      */
     private fun songOf(episode: Episode, show: Show, inShow: Boolean = false): SongItem {
+        rememberName(show)
         val showRef = CatalogArtistRef(show.title, Ids.showArtist(show.key))
         val day = episode.publishedMs?.takeIf { showDays }?.let { ms ->
             CatalogArtistRef(Days.label(ms, words.locale, now()), Ids.dayArtist(show.key, Days.stamp(ms)))
@@ -1048,7 +1051,10 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
 
     override suspend fun playlistTracks(playlist: IntegrationPlaylist): List<IntegrationTrack> = io {
         if (playlist.id != NewEpisodesPlaylist) return@io emptyList()
-        latest(subscriptions, PerShowOnHome, NewEpisodeDays, NewEpisodesOnHome).map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
+        // with only a show or two followed, each may give more than three, or the row would be too short to show
+        val followed = subscriptions
+        val perShow = maxOf(PerShowOnHome, NewEpisodesOnHome / 2 / followed.size.coerceAtLeast(1))
+        latest(followed, perShow, NewEpisodeDays, NewEpisodesOnHome).map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
     }
 
     override suspend fun albumTracks(album: IntegrationAlbum): List<IntegrationTrack> = io {
@@ -1069,6 +1075,18 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     override fun shareUrlFor(kind: String, id: String): String? = when (kind) {
         "album", "artist" -> showFor(id).let { it.link ?: it.feedUrl }
         else -> episodes.get(id)?.let { it.link ?: Text.https(it.audioUrl) }
+    }
+
+    /**
+     * The link Mochy copies when an episode is shared: the episode's own page, else its show's, else the audio itself.
+     * Mochy asks this of every song shared, so anything that isn't an episode of a show handed out here gets null at once
+     * and the next source in the Share list (YouTube Music) makes the link.
+     */
+    override suspend fun matchTrackLink(title: String, artists: List<String>, album: String?, durationMs: Long?, isrc: String?): String? = io {
+        val track = TrackQuery(title, artists, album = album, durationMs = durationMs)
+        val key = showNamedIn(track) ?: return@io null
+        val (episode, show) = runCatching { findByTitle(key, track) }.getOrNull() ?: return@io null
+        episode.link ?: show.link ?: Text.https(episode.audioUrl)
     }
 
     private fun newestOf(show: Show, count: Int): List<Pair<Show, Episode>> {
@@ -1296,7 +1314,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.4.0"
+        const val Version = "1.4.1"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1342,6 +1360,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val ShowEpisodesInSearch = 10
         private const val ServiceShowEpisodes = 50
         private const val HomeShows = 4
+        private const val FullRow = 4
         private const val UpNextSize = 25
         private const val RememberedPerFeed = 60
         private const val MaxFollowed = 300
