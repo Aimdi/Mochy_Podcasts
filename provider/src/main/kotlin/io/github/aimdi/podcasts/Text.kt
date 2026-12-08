@@ -40,6 +40,14 @@ internal object Text {
     /** the same link over https */
     fun https(url: String): String = if (url.startsWith("http://", ignoreCase = true)) "https://" + url.substring(7) else url
 
+    private val BbcPlainHttp = Regex("^(https://[a-z0-9.-]*bbc\\.co\\.uk/mediaselector/.*/proto/)http(/)")
+
+    /**
+     * An episode's link the way mochy's player can follow it to the end: mochy refuses plain http on every hop, not just
+     * the first. The bbc's links say in themselves which kind of link to forward to, and say plain http
+     */
+    fun secureAudio(url: String): String = BbcPlainHttp.replace(https(url.trim()), "$1https$2")
+
     /** a name the way two spellings of it compare equal: no case, no spaces or punctuation */
     fun nameKey(name: String?): String = name.orEmpty().lowercase().filter { it.isLetterOrDigit() }
 

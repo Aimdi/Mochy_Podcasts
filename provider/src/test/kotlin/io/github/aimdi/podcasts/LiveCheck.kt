@@ -1,0 +1,224 @@
+package io.github.aimdi.podcasts
+
+import com.mochyy.mochymusic.module.HttpRequest
+import com.mochyy.mochymusic.module.HttpResponse
+import com.mochyy.mochymusic.module.IntegrationAlbum
+import com.mochyy.mochymusic.module.ModuleHost
+import com.mochyy.mochymusic.module.ModuleStorage
+import com.mochyy.mochymusic.module.ResolveResult
+import com.mochyy.mochymusic.module.TrackQuery
+import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.io.path.createTempDirectory
+
+/**
+ * The module against the real directories and feeds, the way a user goes through it. Only runs with LIVE=1 set,
+ * since it needs the internet: `LIVE=1 ./gradlew :provider:test --tests '*LiveCheck*' -i`
+ */
+class LiveCheck {
+
+    /** mochy's side, with real http: follows redirects, stops at 10 MB like mochy does */
+    private class LiveHost : ModuleHost {
+        val saved = HashMap<String, String>()
+        val asked = ArrayList<String>()
+        override val storage = object : ModuleStorage {
+            override fun get(key: String) = synchronized(saved) { saved[key] }
+            override fun set(key: String, value: String?) {
+                synchronized(saved) { if (value == null) saved.remove(key) else saved[key] = value }
+            }
+        }
+
+        override fun http(request: HttpRequest): HttpResponse {
+            synchronized(asked) { asked += request.url }
+            var url = request.url
+            repeat(6) {
+                val c = URL(url).openConnection() as HttpURLConnection
+                c.instanceFollowRedirects = false
+                c.connectTimeout = 15_000
+                c.readTimeout = 30_000
+                request.headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+                val code = c.responseCode
+                if (code in 300..399) {
+                    url = URL(URL(url), c.getHeaderField("Location")).toString()
+                    c.disconnect()
+                    return@repeat
+                }
+                val stream = if (code >= 400) c.errorStream else c.inputStream
+                val bytes = stream?.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > 10 * 1024 * 1024) throw java.io.IOException("over 10 MB")
+                    }
+                    out.toByteArray()
+                } ?: ByteArray(0)
+                val headers = c.headerFields.filterKeys { it != null }.mapKeys { it.key.lowercase() }.mapValues { it.value.joinToString(",") }
+                return HttpResponse(code, bytes, headers)
+            }
+            throw java.io.IOException("too many redirects")
+        }
+
+        override fun log(message: String) = println("    [log] $message")
+
+        override val folder: File by lazy { createTempDirectory("live").toFile() }
+    }
+
+    private fun module(): Pair<PodcastsModule, LiveHost> {
+        assumeTrue("set LIVE=1 to run against the real services", System.getenv("LIVE") == "1")
+        java.util.Locale.setDefault(java.util.Locale.US)
+        val host = LiveHost()
+        return PodcastsModule().also { it.attach(host) } to host
+    }
+
+    private fun time(what: String, block: () -> Unit) {
+        val began = System.currentTimeMillis()
+        block()
+        println("  ($what took ${System.currentTimeMillis() - began} ms)")
+    }
+
+    @Test
+    fun searchesTapsAndPlaysLikeAUser() = runBlocking {
+        val (module, host) = module()
+        System.getenv("COUNTRY")?.let { module.onFields(mapOf("country" to it)) }
+        val queries = System.getenv("QUERIES")?.split(',')?.map { it.trim() } ?: listOf("the daily", "history", "lage der nation", "huberman lab", "radiolab")
+        for (query in queries) {
+            val before = host.asked.size
+            println("\n== search \"$query\"")
+            time("search") {
+                runBlocking {
+                    val found = module.search(query, 20)
+                    println("  shows:    " + found.albums.take(5).joinToString(" | ") { "${it.name} (${it.artist})" })
+                    println("  big card: " + found.artists.joinToString { it.name })
+                    println("  episodes: " + found.tracks.take(4).joinToString(" | ") { "${it.title.take(50)} [${it.artist}] ${it.durationMs?.div(60000)}min" })
+                    val show = found.albums.firstOrNull() ?: return@runBlocking println("  !! NOTHING FOUND")
+                    val episodes = module.albumTracks(show)
+                    println("  tap '${show.name}': ${episodes.size} episodes, newest: ${episodes.firstOrNull()?.title?.take(60)}")
+                    val first = episodes.firstOrNull() ?: return@runBlocking println("  !! SHOW OPENS EMPTY")
+                    // next to the music catalog mochy plays it by its title, show and length
+                    val played = module.resolve(TrackQuery(first.title, listOf(first.artist), first.album, first.durationMs), emptyMap())
+                    println("  play: " + when (played) {
+                        is ResolveResult.Found -> "OK ${played.stream.url.take(90)} (${played.stream.codec})"
+                        else -> "!! $played"
+                    })
+                    // an episode found by search, played the same way
+                    found.tracks.drop(1).firstOrNull()?.let { t ->
+                        val r = module.resolve(TrackQuery(t.title, listOf(t.artist), t.album, t.durationMs), emptyMap())
+                        println("  play search hit '${t.title.take(40)}': " + if (r is ResolveResult.Found) "OK" else "!! $r")
+                    }
+                }
+            }
+            val mine = host.asked.drop(before)
+            println("  requests: ${mine.size}, to apple: ${mine.count { "itunes.apple.com" in it }}")
+        }
+        println("\nrequests: ${host.asked.size}")
+    }
+
+    @Test
+    fun homeAndCharts() = runBlocking {
+        val (module, _) = module()
+        time("home shelves") {
+            runBlocking {
+                module.personalizedShelves().forEach { shelf ->
+                    println("  shelf '${shelf.title}': " + shelf.albums.joinToString(" | ") { it.name } + shelf.playlists.joinToString { "[playlist ${it.name}]" })
+                }
+            }
+        }
+        val top = module.newReleaseAlbums()
+        println("  chart: ${top.size} shows, first: " + top.take(5).joinToString(" | ") { it.title })
+        val firstShow = top.firstOrNull() ?: return@runBlocking println("  !! CHART EMPTY")
+        time("open chart show") {
+            runBlocking {
+                val songs = module.albumTracks(IntegrationAlbum(id = Ids.showKeyOf(firstShow.browseId)!!, name = firstShow.title, artist = ""))
+                println("  '${firstShow.title}': ${songs.size} episodes, newest ${songs.firstOrNull()?.title}")
+            }
+        }
+    }
+
+    @Test
+    fun followingGivesTheNewEpisodesPlaylist() = runBlocking {
+        val (module, _) = module()
+        val found = module.search("radiolab", 25).albums.firstOrNull() ?: return@runBlocking println("!! nothing to follow")
+        module.likePlaylist(Ids.ShowPrefix + found.id, true)
+        println("  followed: " + module.savedAlbums(50).joinToString { it.name })
+        val playlist = module.playlists(10).firstOrNull() ?: return@runBlocking println("  !! no New episodes playlist")
+        val tracks = module.playlistTracks(playlist)
+        println("  '${playlist.name}': ${tracks.size} episodes, first: ${tracks.firstOrNull()?.title}")
+        val next = module.recommendations(listOfNotNull(tracks.firstOrNull()?.id), emptyList(), 10)
+        println("  up next after it: ${next.size}: " + next.take(3).joinToString(" | ") { it.title.take(40) })
+    }
+
+    @Test
+    fun manyRealFeedsAreRead() {
+        assumeTrue(System.getenv("LIVE") == "1")
+        val host = LiveHost()
+        val feeds = listOf(
+            "https://feeds.simplecast.com/54nAGcIl", "https://feeds.megaphone.fm/hubermanlab", "https://feeds.npr.org/510289/podcast.xml",
+            "https://rss.art19.com/the-daily", "https://feeds.acast.com/public/shows/lagedernation", "https://feeds.libsyn.com/104268/rss",
+            "https://feeds.transistor.fm/syntax", "https://podcasts.files.bbci.co.uk/p02nq0gn.rss", "https://feeds.npr.org/500005/podcast.xml",
+            "https://feeds.megaphone.fm/stuffyoushouldknow", "https://feeds.simplecast.com/qm_9xx0g",
+        ) + System.getenv("FEEDS").orEmpty().split(' ').filter { it.startsWith("http") }
+        var good = 0
+        for (url in feeds) {
+            val began = System.currentTimeMillis()
+            val result = runCatching {
+                val answer = host.http(HttpRequest(url, headers = mapOf("User-Agent" to "MochyPodcasts/test")))
+                if (!answer.ok) return@runCatching "HTTP ${answer.code}"
+                val feed = RssFeed.parse(answer.body, "u1", url) ?: return@runCatching "!! NOT READ (${answer.body.size} bytes)"
+                if (feed.episodes.isNotEmpty()) good++
+                val e = feed.episodes.firstOrNull()
+                "${feed.show.title} by '${feed.show.author}': ${feed.episodes.size} episodes, ${answer.body.size / 1024} KB; " +
+                    "newest '${e?.title?.take(40)}' ${Text.isoDate(e?.publishedMs)} ${e?.durationSec}s ${e?.mimeType} ${e?.audioUrl?.take(60)}"
+            }.getOrElse { "!! ${it.javaClass.simpleName}: ${it.message}" }
+            println("  ${System.currentTimeMillis() - began} ms  $url\n      $result")
+        }
+        println("feeds with episodes: $good of ${feeds.size}")
+    }
+
+    /** every hop of an episode's audio link, as mochy's player would take them: https only, ending in sound */
+    @Test
+    fun audioLinksPlay() {
+        assumeTrue(System.getenv("LIVE") == "1")
+        val host = LiveHost()
+        val feeds = listOf(
+            "https://feeds.megaphone.fm/hubermanlab", "https://feeds.npr.org/510289/podcast.xml", "https://podcasts.files.bbci.co.uk/p02nq0gn.rss",
+            "https://feeds.npr.org/500005/podcast.xml", "https://feeds.simplecast.com/qm_9xx0g",
+        )
+        var good = 0
+        var total = 0
+        for (feedUrl in feeds) {
+            val feed = RssFeed.parse(host.http(HttpRequest(feedUrl)).body, "u1", feedUrl) ?: continue
+            for (episode in feed.episodes.take(2)) {
+                total++
+                var url = Text.secureAudio(episode.audioUrl)
+                val hops = ArrayList<String>()
+                var verdict = "?"
+                for (i in 0 until 10) {
+                    hops += url.substringAfter("://").substringBefore('/')
+                    if (!url.startsWith("https://")) { verdict = "!! PLAIN HTTP HOP $url"; break }
+                    val c = runCatching { URL(url).openConnection() as HttpURLConnection }.getOrNull() ?: break
+                    c.instanceFollowRedirects = false
+                    c.connectTimeout = 15_000
+                    c.readTimeout = 20_000
+                    c.setRequestProperty("Range", "bytes=0-1")
+                    c.setRequestProperty("User-Agent", "Mochy")
+                    val code = runCatching { c.responseCode }.getOrElse { verdict = "!! ${it.message?.take(120)}"; -1 }
+                    if (code < 0) break
+                    if (code in 300..399) { url = URL(URL(url), c.getHeaderField("Location")).toString(); c.disconnect(); continue }
+                    val type = c.contentType.orEmpty()
+                    verdict = if (code in 200..299 && (type.startsWith("audio") || type.startsWith("video") || type.contains("octet"))) "OK $code $type".also { good++ } else "!! $code $type"
+                    c.disconnect()
+                    break
+                }
+                println("  ${feed.show.title.take(25)} / ${episode.title.take(30)}: $verdict\n      ${hops.joinToString(" > ")}")
+            }
+        }
+        println("audio links that play: $good of $total")
+    }
+}

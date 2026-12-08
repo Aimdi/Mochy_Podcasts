@@ -529,7 +529,7 @@ class PodcastsModuleTest {
     fun whenTheOldChartIsQuietTheNewOneFillsIn() = runBlocking {
         val host = FakeHost().apply {
             on("/rss/toppodcasts/") { HttpResponse(200, "{\"feed\":{}}".toByteArray()) }
-            on("rss.applemarketingtools.com/api/v2/us/podcasts/top/") {
+            on("rss.marketingtools.apple.com/api/v2/us/podcasts/top/") {
                 HttpResponse(
                     200,
                     ("{\"feed\":{\"results\":[{\"id\":\"1500000001\",\"name\":\"Tidepool Radio\",\"artistName\":\"Harbor Audio\"," +
@@ -706,6 +706,25 @@ class PodcastsModuleTest {
         assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), found.tracks.take(4).map { it.title })
         // tapping a show in the list searches its name and publisher: that lands on the show too
         assertEquals("Tidepool Radio", module.search("Tidepool Radio Harbor Audio", 20).artists.single().name)
+    }
+
+    @Test
+    fun typingAsksTheDirectoryOnlyAFewTimes() = runBlocking {
+        val (module, host) = module()
+        // with Podcasts first in search, mochy runs a small search for every letter typed
+        val typed = "tidepool radio harbor audio"
+        for (end in 1..typed.length) module.search(typed.substring(0, end), 8)
+        val apple = host.asked.count { "itunes.apple.com" in it }
+        assertTrue("asked apple $apple times", apple <= 6)
+        // no episode searches and no feeds while typing
+        assertTrue(host.asked.none { "podcastEpisode" in it || it == FakeHost.Feed })
+        val last = module.search("tidepool", 8)
+        assertEquals("Tidepool Radio", last.albums.first().name)
+        // pressing enter then runs the full search, which reuses the show search already made
+        val before = host.asked.size
+        val full = module.search("tidepool", 25)
+        assertEquals("Kelp Forests at Night", full.tracks.first().title)
+        assertTrue(host.asked.drop(before).none { "entity=podcast&" in it })
     }
 
     @Test

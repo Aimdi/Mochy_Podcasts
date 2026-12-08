@@ -79,4 +79,14 @@ class TextTest {
         clock = 2000
         assertNull(cache.get("a"))
     }
+
+    @Test
+    fun audioLinksStaySecureToTheEnd() {
+        assertEquals(
+            "https://open.live.bbc.co.uk/mediaselector/6/redir/version/2.0/mediaset/audio-nondrm-download-rss-low/proto/https/vpid/p0ps15m2.mp3",
+            Text.secureAudio("http://open.live.bbc.co.uk/mediaselector/6/redir/version/2.0/mediaset/audio-nondrm-download-rss-low/proto/http/vpid/p0ps15m2.mp3"),
+        )
+        assertEquals("https://cdn.example/proto/http/a.mp3", Text.secureAudio("http://cdn.example/proto/http/a.mp3"))
+        assertEquals("https://dts.podtrac.com/redirect.mp3/x.example/a.mp3", Text.secureAudio("https://dts.podtrac.com/redirect.mp3/x.example/a.mp3"))
+    }
 }

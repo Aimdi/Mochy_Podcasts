@@ -306,14 +306,19 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
             val show = AppleDirectory.showIdIn(text)?.let { id -> shows.get("i$id") ?: directory.show(id)?.let(::note) }
             return@io SearchSuggestions(recommendedItems = listOfNotNull(show).map(::albumOf))
         }
+        val all = showsWhileTyping(text)
+        SearchSuggestions(queries = all.map { it.title }.distinct().take(SuggestionQueries), recommendedItems = all.map(::albumOf))
+    }
+
+    /** shows for a few letters: the ones at hand cost nothing, the directory is asked from the third letter, a few times a minute */
+    private fun showsWhileTyping(text: String): List<Show> {
         val words = text.lowercase()
         val followed = subscriptions.map { shows.get(it.key) ?: it }
         val atHand = (followed + shows.values()).distinctBy { it.key }
             .filter { words in it.title.lowercase() }
             .sortedBy { if (it.title.lowercase().startsWith(words)) 0 else 1 }
         val found = if (text.length >= 3) runCatching { suggestedShows(text) }.getOrDefault(emptyList()) else emptyList()
-        val all = (atHand.take(SuggestionsAtHand) + found).distinctBy { it.key }.take(SuggestionSize)
-        SearchSuggestions(queries = all.map { it.title }.distinct().take(SuggestionQueries), recommendedItems = all.map(::albumOf))
+        return (atHand.take(SuggestionsAtHand) + found).distinctBy { it.key }.take(SuggestionSize)
     }
 
     // the same question the full search asks, so pressing enter after the suggestions costs no second request
@@ -777,7 +782,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      * working link if there's a "?" in it already.
      */
     private fun playable(url: String, forDownloadToo: Boolean): String {
-        val secure = Text.https(url)
+        val secure = Text.secureAudio(url)
         return if (forDownloadToo && '?' !in secure && '#' !in secure) "$secure?from=mochy" else secure
     }
 
@@ -1013,6 +1018,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
                 artists = listOf(showArtist(show)),
             ).also { saveNames() }
         }
+        if (limit <= TypingLimit) return@io whileTyping(text)
         val began = now()
         val (searched, foundEpisodes) = coroutineScope {
             val a = async(Dispatchers.IO) { searchShows(text, FullSearchShows) }
@@ -1046,6 +1052,21 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
             albums = foundShows.map(::showAlbum),
             artists = listOfNotNull(named?.let(::showArtist)),
         ).also { saveNames() }
+    }
+
+    /**
+     * With Podcasts first in search, mochy asks for suggestions with a full search on every letter typed (with a small
+     * limit, which is how it's told apart). Apple answers about twenty questions a minute, so a full search per letter
+     * would have it refusing before enter is pressed. While typing only shows are looked up, as the catalog's
+     * suggestions do, and the newest episode of a show whose feed is already in.
+     */
+    private fun whileTyping(text: String): IntegrationSearchResult {
+        if (text.length < 2) return IntegrationSearchResult()
+        val found = showsWhileTyping(text)
+        val typed = Text.nameKey(text)
+        val named = found.firstOrNull { Text.nameKey(it.title) == typed }
+        val tracks = found.take(2).mapNotNull { show -> feeds.get(show.key)?.let { feed -> feed.episodes.firstOrNull()?.let { trackOf(it, feed.show) } } }
+        return IntegrationSearchResult(tracks = tracks, albums = found.map(::showAlbum), artists = listOfNotNull(named?.let(::showArtist)))
     }
 
     /**
@@ -1399,7 +1420,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.5.1"
+        const val Version = "1.5.2"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1448,6 +1469,8 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val HomeShows = 4
         private const val LeadingShows = 3
         private const val FeedWaitMs = 4_000L
+        // mochy's suggestions ask for 8, its search page for 25 and its genre pages for 6
+        private const val TypingLimit = 8
         private const val FullRow = 4
         private const val UpNextSize = 25
         private const val RememberedPerFeed = 60

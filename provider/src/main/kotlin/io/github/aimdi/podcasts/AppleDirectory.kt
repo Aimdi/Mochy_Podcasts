@@ -169,7 +169,7 @@ internal class AppleDirectory(private val get: (url: String) -> String?) {
 
     companion object {
         const val Host = "itunes.apple.com"
-        const val ChartHost = "rss.applemarketingtools.com"
+        const val ChartHost = "rss.marketingtools.apple.com"
         private const val Base = "https://$Host"
         private val Lenient = Json { ignoreUnknownKeys = true; isLenient = true }
 

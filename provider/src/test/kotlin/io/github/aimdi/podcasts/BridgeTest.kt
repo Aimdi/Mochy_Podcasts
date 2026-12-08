@@ -34,6 +34,8 @@ class BridgeTest {
         assertTrue(module.supportsCatalog)
         // what puts Podcasts in search's chips and under Home next to the music catalog
         assertTrue(module.supportsServiceIntegration)
+        // mochy only lists a service that says it's signed in; podcasts need no account, so the answer is always yes
+        assertTrue(module.accountState() is com.mochyy.mochymusic.module.AccountState.SignedIn)
         assertEquals(setOf(IntegrationCapability.Search, IntegrationCapability.MadeForYou, IntegrationCapability.LinkCopy, IntegrationCapability.Recommendations), module.integrationCapabilities)
         assertEquals(listOf("country", "episodes", "order", "days"), module.fields.map { it.id })
         assertEquals("Shows you follow", module.itemsLabel)
