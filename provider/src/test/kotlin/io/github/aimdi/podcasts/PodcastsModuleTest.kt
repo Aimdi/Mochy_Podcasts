@@ -703,10 +703,30 @@ class PodcastsModuleTest {
         val saved = HashMap<String, String>()
         val (first, _) = module(FakeHost.withDirectory(saved))
         first.search("tidepool radio", 20)
+        // without the episodes written down, the show's name is enough: its feed is read again
+        saved.remove("episodes")
 
         val (second, host) = module(FakeHost.withDirectory(saved))
         val found = second.resolve(TrackQuery("Low Tide", listOf("Tidepool Radio"), album = "Tidepool Radio"), emptyMap())
         assertEquals("https://cdn.example/tidepool/1.mp3", (found as ResolveResult.Found).stream.url)
+        assertTrue(host.asked.contains(FakeHost.Feed))
+    }
+
+    @Test
+    fun aServiceEpisodePlaysAfterARestartWithoutReadingTheFeedAgain() = runBlocking {
+        val saved = HashMap<String, String>()
+        val first = FakeHost.withDirectory(saved)
+        module(first).first.search("tidepool radio", 20)
+
+        // only what mochy kept for the module, as after it was closed and opened again
+        val again = FakeHost.withDirectory(saved)
+        val (second, host) = module(again)
+        val found = second.resolve(TrackQuery("Low Tide", listOf("Tidepool Radio"), album = "Tidepool Radio"), emptyMap())
+        assertEquals("https://cdn.example/tidepool/1.mp3", (found as ResolveResult.Found).stream.url)
+        assertTrue(host.asked.isEmpty())
+        // a different length means a different episode with that title: the feed decides
+        val other = second.resolve(TrackQuery("Kelp Forests at Night", listOf("Tidepool Radio"), album = "Tidepool Radio", durationMs = 9_999_000L), emptyMap())
+        assertTrue(other is ResolveResult.Found)
         assertTrue(host.asked.contains(FakeHost.Feed))
     }
 

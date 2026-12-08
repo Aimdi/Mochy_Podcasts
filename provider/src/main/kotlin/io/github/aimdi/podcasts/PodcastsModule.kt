@@ -782,6 +782,13 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
 
     // the episode with this title in the show's feed; of two with one title the one as long as the song, else the newest
     private fun findByTitle(showKey: String, track: TrackQuery): Pair<Episode, Show>? {
+        // an episode handed out before plays from what was written down then, unless its show's feed is at hand anyway
+        if (feeds.get(showKey) == null) {
+            memo.find(showKey, track.title, track.durationMs?.div(1000))?.let { kept ->
+                episodes.put(kept.episode.id, kept.episode)
+                return kept.episode to (shows.get(showKey) ?: Show(showKey, kept.showTitle))
+            }
+        }
         val feed = loadFeed(showKey) ?: return null
         val title = Text.nameKey(track.title)
         val same = feed.episodes.filter { Text.nameKey(it.title) == title }
@@ -1121,6 +1128,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      */
     private fun trackOf(episode: Episode, show: Show): IntegrationTrack {
         rememberName(show)
+        memo.put(show, episode)
         episodes.put(episode.id, episode)
         return IntegrationTrack(
             id = episode.id,
@@ -1152,6 +1160,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
 
     // shows by name, for playing an episode Mochy only knows by title and show. kept as one line per show, newest last
     private val names = ConcurrentHashMap<String, String>()
+    private val memo = EpisodeMemo(load = { host?.storage?.get(MemoKey) }, store = { host?.storage?.set(MemoKey, it) })
     private val nameOrder = ArrayDeque<String>()
     @Volatile private var namesChanged = false
 
@@ -1176,6 +1185,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     }
 
     private fun saveNames() {
+        memo.save()
         if (!namesChanged) return
         val text = synchronized(nameOrder) {
             namesChanged = false
@@ -1335,7 +1345,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.4.2"
+        const val Version = "1.4.3"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1351,6 +1361,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val FeedOfShow = "f."
         private const val FollowedKey = "followed"
         private const val NamesKey = "names"
+        private const val MemoKey = "episodes"
         private const val MaxNames = 400
 
         private const val Minute = 60_000L
