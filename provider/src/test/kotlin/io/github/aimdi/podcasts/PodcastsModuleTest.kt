@@ -755,6 +755,20 @@ class PodcastsModuleTest {
     }
 
     @Test
+    fun theServicePageListsYourShowsAndWhatIsNew() = runBlocking {
+        val (module, _) = module()
+        assertTrue(module.playlists(200).isEmpty())
+        assertTrue(module.savedAlbums(200).isEmpty())
+        module.addLink("1500000001")
+        val shows = module.savedAlbums(200)
+        assertEquals(listOf("Tidepool Radio"), shows.map { it.name })
+        assertEquals("Kelp Forests at Night", module.albumTracks(shows.single()).first().title)
+        val newest = module.playlists(200).single()
+        assertEquals("New episodes", newest.name)
+        assertEquals(4, module.playlistTracks(newest).size)
+    }
+
+    @Test
     fun aRadioFromAShowPlaysItsNewestAndFromAnEpisodeWhatCameNext() = runBlocking {
         val (module, _) = module()
         module.search("tidepool radio", 20)

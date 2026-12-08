@@ -1049,6 +1049,27 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         shelves
     }
 
+    /**
+     * Podcasts' own page in Mochy (Settings, then Podcasts under the modules) has a Playlists and an Albums tab.
+     * Playlists holds what's new in the shows you follow, Albums the shows themselves: tap one for its episodes.
+     */
+    override suspend fun playlists(limit: Int): List<IntegrationPlaylist> {
+        val followed = subscriptions
+        if (followed.isEmpty()) return emptyList()
+        return listOf(
+            IntegrationPlaylist(
+                id = NewEpisodesPlaylist,
+                name = words.newEpisodes,
+                description = words.fromYourShows,
+                ownerName = info.name,
+                artworkUrl = followed.firstNotNullOfOrNull { (shows.get(it.key) ?: it).image },
+            ),
+        )
+    }
+
+    override suspend fun savedAlbums(limit: Int): List<IntegrationAlbum> =
+        subscriptions.take(limit).map { showAlbum(shows.get(it.key) ?: it) }
+
     override suspend fun playlistTracks(playlist: IntegrationPlaylist): List<IntegrationTrack> = io {
         if (playlist.id != NewEpisodesPlaylist) return@io emptyList()
         // with only a show or two followed, each may give more than three, or the row would be too short to show
@@ -1314,7 +1335,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.4.1"
+        const val Version = "1.4.2"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
