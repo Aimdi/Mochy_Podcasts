@@ -887,8 +887,13 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         return try {
             h.http(HttpRequest(url, headers = headers)).takeIf { it.ok }?.body
         } catch (e: Exception) {
-            // mochy stops reading a huge answer; the start of the feed still has the newest episodes
-            h.log("feed didn't load whole (${e.message}), asking for its first part")
+            // mochy stops reading an answer over 10 MB ("response too big"); the start of the feed still has the newest
+            // episodes. any other trouble (a timeout, a server that's down) isn't made to wait twice
+            if (e.message?.contains("too big", ignoreCase = true) != true) {
+                h.log("feed didn't load: ${e.message}")
+                return null
+            }
+            h.log("feed is over 10 MB, asking for its first part")
             firstPart(h, url, headers)?.also { part -> if (part.size >= MaxFeedBytes) noteBigFeed(url) }
         }
     }
@@ -1038,38 +1043,43 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         }
         if (limit <= TypingLimit) return@io whileTyping(text)
         val began = now()
-        val (searched, foundEpisodes) = coroutineScope {
-            val a = async(Dispatchers.IO) { searchShows(text, FullSearchShows) }
+        coroutineScope {
             // the same question the catalog's search asks, so the answers are shared
-            val b = async(Dispatchers.IO) { searchEpisodes(text, 25) }
-            a.await() to b.await()
-        }
-        val typed = Text.nameKey(text)
-        fun isNamed(show: Show) = Text.nameKey(show.title) == typed || Text.nameKey(show.title + show.author) == typed
-        // tapping a show in the list searches its name and publisher, which the directory doesn't always know as one
-        // phrase: a show followed or seen lately is recognised by it all the same
-        val known = if (searched.any(::isNamed)) null else (subscriptions + shows.values()).firstOrNull(::isNamed)
-        val foundShows = listOfNotNull(known) + searched
-        if (foundShows.isEmpty() && foundEpisodes.isEmpty()) {
-            return@io IntegrationSearchResult(albums = listOfNotNull(whyNothing(began)?.let { IntegrationAlbum(id = it.browseId, name = it.title, artist = it.artists?.firstOrNull()?.name.orEmpty()) }))
-        }
-        val named = foundShows.firstOrNull(::isNamed)
-        val own = if (named != null) {
-            quickNewest(named, ShowEpisodesInSearch)
-        } else {
-            // no show called exactly that: the newest episode of each of the few shows whose name has the words in it
-            // comes first, so "handelsblatt" starts with today's briefing rather than an old episode that mentions it
-            val leaders = foundShows.filter { typed.isNotEmpty() && typed in Text.nameKey(it.title) }.take(LeadingShows)
-            coroutineScope {
-                leaders.map { show -> async { quickNewest(show, 1) } }.awaitAll().flatten()
+            val episodeSearch = async(Dispatchers.IO) { searchEpisodes(text, 25) }
+            val searched = searchShows(text, FullSearchShows)
+            val typed = Text.nameKey(text)
+            fun isNamed(show: Show) = Text.nameKey(show.title) == typed || Text.nameKey(show.title + show.author) == typed
+            // tapping a show in the list searches its name and publisher, which the directory doesn't always know as one
+            // phrase: a show followed or seen lately is recognised by it all the same
+            val known = if (searched.any(::isNamed)) null else (subscriptions + shows.values()).firstOrNull(::isNamed)
+            val foundShows = listOfNotNull(known) + searched
+            val named = foundShows.firstOrNull(::isNamed)
+            // the shows' own newest episodes are fetched while the episode search is still out
+            val ownSearch = async {
+                if (named != null) {
+                    quickNewest(named, ShowEpisodesInSearch)
+                } else {
+                    // no show called exactly that: the newest episode of each of the few shows whose name has the words in
+                    // it comes first, so "handelsblatt" starts with today's briefing rather than an old episode that mentions it
+                    val leaders = foundShows.filter { typed.isNotEmpty() && typed in Text.nameKey(it.title) }.take(LeadingShows)
+                    leaders.map { show -> async { quickNewest(show, 1) } }.awaitAll().flatten()
+                }
             }
+            val foundEpisodes = episodeSearch.await()
+            if (foundShows.isEmpty() && foundEpisodes.isEmpty()) {
+                ownSearch.cancel()
+                return@coroutineScope IntegrationSearchResult(
+                    albums = listOfNotNull(whyNothing(began)?.let { IntegrationAlbum(id = it.browseId, name = it.title, artist = it.artists?.firstOrNull()?.name.orEmpty()) }),
+                )
+            }
+            val own = ownSearch.await()
+            val tracks = (own + foundEpisodes).distinctBy { it.second.id }.take(maxOf(limit, own.size))
+            IntegrationSearchResult(
+                tracks = tracks.map { (show, episode) -> trackOf(episode, show) },
+                albums = foundShows.map(::showAlbum),
+                artists = listOfNotNull(named?.let(::showArtist)),
+            ).also { saveNames() }
         }
-        val tracks = (own + foundEpisodes).distinctBy { it.second.id }.take(maxOf(limit, own.size))
-        IntegrationSearchResult(
-            tracks = tracks.map { (show, episode) -> trackOf(episode, show) },
-            albums = foundShows.map(::showAlbum),
-            artists = listOfNotNull(named?.let(::showArtist)),
-        ).also { saveNames() }
     }
 
     /**
@@ -1461,7 +1471,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.5.3"
+        const val Version = "1.5.4"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"

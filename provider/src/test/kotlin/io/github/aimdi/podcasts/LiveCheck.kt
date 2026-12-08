@@ -55,7 +55,7 @@ class LiveCheck {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
-                        if (out.size() > 10 * 1024 * 1024) throw java.io.IOException("over 10 MB")
+                        if (out.size() > 10 * 1024 * 1024) throw java.io.IOException("response too big")
                     }
                     out.toByteArray()
                 } ?: ByteArray(0)
@@ -116,6 +116,7 @@ class LiveCheck {
             }
             val mine = host.asked.drop(before)
             println("  requests: ${mine.size}, to apple: ${mine.count { "itunes.apple.com" in it }}")
+            if (System.getenv("SHOW_REQUESTS") == "1") mine.forEach { println("    > ${it.take(140)}") }
         }
         println("\nrequests: ${host.asked.size}")
     }
@@ -223,5 +224,28 @@ class LiveCheck {
             }
         }
         println("audio links that play: $good of $total")
+    }
+
+    /** the pack as the whole catalog: home, search, a show's page, a publisher's page, playing and what comes next */
+    @Test
+    fun asTheWholeCatalog() = runBlocking {
+        val (module, _) = module()
+        val home = module.home(null, null)
+        println("  home: " + home.sections.joinToString(" | ") { "${it.title} (${it.items.size})" })
+        val page = module.searchSummary(System.getenv("QUERY") ?: "radiolab")
+        println("  search: " + page.summaries.joinToString(" | ") { s -> "${s.title}: " + s.items.take(3).joinToString(", ") { it.title } })
+        val show = page.summaries.flatMap { it.items }.filterIsInstance<com.mochyy.mochymusic.module.catalog.AlbumItem>().firstOrNull()
+            ?: return@runBlocking println("  !! no show found")
+        val album = module.album(show.browseId, true) ?: return@runBlocking println("  !! show page didn't open")
+        println("  show page '${album.album.title}': ${album.songs.size} episodes, first '${album.songs.firstOrNull()?.title}', artists: ${album.album.artists?.joinToString { it.name }}")
+        album.album.artists?.firstOrNull()?.id?.let { artistId ->
+            val artist = module.artist(artistId)
+            println("  publisher page '${artist?.artist?.title}': " + artist?.sections.orEmpty().joinToString(" | ") { "${it.title} (${it.items.size})" })
+        }
+        val episode = album.songs.firstOrNull() ?: return@runBlocking
+        val stream = module.resolveAudioStream(episode.id, null, "high", false, false, false, false)
+        println("  play: ${stream?.streamUrl?.take(90)} ${stream?.mimeType}")
+        val next = module.next(com.mochyy.mochymusic.module.catalog.WatchEndpoint(videoId = episode.id), null)
+        println("  up next: ${next?.items?.size} - " + next?.items.orEmpty().take(3).joinToString(" | ") { it.title.take(40) })
     }
 }
