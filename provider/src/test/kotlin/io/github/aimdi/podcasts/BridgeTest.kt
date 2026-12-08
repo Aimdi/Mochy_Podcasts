@@ -1,5 +1,6 @@
 package io.github.aimdi.podcasts
 
+import com.mochyy.mochymusic.module.IntegrationCapability
 import com.mochyy.mochymusic.module.ItemsAdded
 import com.mochyy.mochymusic.module.ModuleFeature
 import com.mochyy.mochymusic.module.ResolveResult
@@ -29,8 +30,11 @@ class BridgeTest {
         val module = open()
         assertEquals(PodcastsModule.Id, module.info.id)
         assertEquals(PodcastsModule.Version, module.info.version)
-        assertEquals(setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource), module.adds)
+        assertEquals(setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource, ModuleFeature.Integration), module.adds)
         assertTrue(module.supportsCatalog)
+        // what puts Podcasts in search's chips and under Home next to the music catalog
+        assertTrue(module.supportsServiceIntegration)
+        assertEquals(setOf(IntegrationCapability.Search, IntegrationCapability.MadeForYou), module.integrationCapabilities)
         assertEquals(listOf("country", "episodes", "order", "days"), module.fields.map { it.id })
         assertEquals("Shows you follow", module.itemsLabel)
         assertEquals(null, module.signIn)
@@ -69,6 +73,20 @@ class BridgeTest {
         assertEquals("New episodes", module.home().sections.first().title)
         module.removeItem(module.items.single().id)
         assertTrue(module.items.isEmpty())
+        module.close()
+    }
+
+    @Test
+    fun theServiceCrossesTheBridge() = runBlocking {
+        val module = open()
+        val found = module.search("tidepool radio", 20)
+        assertEquals("Tidepool Radio", found.artists.single().name)
+        assertEquals("Kelp Forests at Night", found.tracks.first().title)
+        assertEquals("Top shows", module.personalizedShelves().first().title)
+        assertEquals(4, module.albumTracks(found.albums.first()).size)
+        assertEquals(3, module.recommendations(seedArtists = listOf("i1500000001"), limit = 3).size)
+        val played = module.resolve(TrackQuery("Low Tide", listOf("Tidepool Radio"), album = "Tidepool Radio"), emptyMap())
+        assertEquals("https://cdn.example/tidepool/1.mp3", (played as ResolveResult.Found).stream.url)
         module.close()
     }
 }

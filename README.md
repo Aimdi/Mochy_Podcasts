@@ -4,7 +4,19 @@ A module pack that brings podcasts to [Mochy Music](https://github.com/realidkro
 
 Search for shows, browse the charts, follow the ones you like and play their episodes in Mochy's own player. It is free, has no ads and needs no account.
 
-## What you get
+## Two ways to use it
+
+**Next to your music (Mochy 10.1 and newer, recommended).** Keep YouTube Music (or whichever music pack you use) on top. Podcasts joins as an extra source:
+
+- **Search:** type something, then tap the **Podcasts** chip above the results. Episodes show up under the songs heading and shows under the albums heading. A show you typed the exact name of gets the big card on top: tap it to play its newest episodes. Tap a show in the list to see its episodes.
+- **Home:** under your normal Home feed, Podcasts adds a row of **new episodes from the shows you follow** and a row of **popular shows**.
+- **Playing:** episodes play straight from the show's own feed. If the same episode is also on YouTube Music, Mochy may play that copy instead.
+
+Mochy adds the pack to these places by itself. To check or reorder them, open **Settings → App Manager**: Podcasts should be listed under **Search** and **Home & algorithm** (below your music), and under **Stream** it should sit **above YouTube Music**. It is placed there when you install it. If you moved it below YouTube Music, episodes that aren't on YouTube won't play.
+
+**As the whole catalog (any Mochy 10).** Drag the pack to the top of the module list and Home, Search and Explore become podcast-only, with more features (see below). Drag your music pack back to the top to get music again. Mochy only ever uses one catalog, the first in the list. That's why podcasts didn't show up while YouTube Music was on top in older versions of this pack.
+
+## What you get as the whole catalog
 
 - **Search** for shows, episodes and publishers. Results come in a **Podcasts** section and an **Episodes** section, matching shows appear while you type, and a show's link pasted into the search box opens that show.
 - **Home** that starts with the new episodes of the shows you follow, then the top podcasts in your country and shelves by topic, with the topics of your own shows first. Your shows also sit behind the big card at the top of Home.
@@ -12,21 +24,19 @@ Search for shows, browse the charts, follow the ones you like and play their epi
 - **Follow with one tap** from a show's page (see below).
 - **Up next** continues with the episode that came out after the one you're hearing. After a show's newest episode it moves on to the newest episodes of your other shows.
 - **Topics** (News, Comedy, True Crime, ...) in the Search tab, each opening that topic's chart.
-- English and German wording, following the language Mochy is set to.
+- English and German wording, following the language Mochy is set to (next to your music: the phone's language).
 
 ## Install
 
 1. Get `mochy-podcasts-<version>.mochypck` from this repository's [Releases](https://github.com/aimdi/mochy_podcasts/releases) page (or build it yourself, see below).
 2. In Mochy open **Settings → Modules → Module packs** and add the file. You can also paste this repository's link there.
-3. Turn the pack on and **drag it to the top of the list**.
-
-Step 3 matters: Mochy shows one catalog at a time, the first one in the list. While Podcasts is on top, Home, Search and Explore show podcasts. Drag your music pack back to the top to get music again. Nothing is lost when you switch.
+3. Turn the pack on. Leave your music pack on top to use podcasts next to your music, or drag Podcasts to the top to make it the whole catalog (see above).
 
 ## Following a show
 
 The quick way: open the show and tap the **save** button on its page, the same one that saves a music album. The show is now followed, its new episodes get a row on Home, and it also sits with your saved albums in Mochy's library. Tap save again to unfollow.
 
-You can also follow from the module's own page (Settings → Modules → Podcasts → Shows you follow) by typing into the add box:
+Next to your music there is no show page with a save button, so follow from the module's own page instead (Settings → Modules → Podcasts → Shows you follow) by typing into the add box:
 
 - the show's **name**, and the best match is followed,
 - its **Apple Podcasts link**,
@@ -53,6 +63,7 @@ Mochy's Library tab has fixed tiles (Songs, Playlists, Albums, Artists, ...) and
 ## Where the data comes from
 
 - The show directory, search and charts come from Apple's public podcast directory (the iTunes Search API). No key or sign-in is involved.
+- When Apple has nothing or isn't answering, show search asks two open directories instead: [fyyd](https://fyyd.de) and [gpodder.net](https://gpodder.net). A search that still finds nothing because a directory didn't answer says so, rather than showing a bare "no results".
 - Episodes come straight from each show's own RSS feed, and the audio is played from the address the show's publisher put in that feed.
 
 The pack runs in Mochy's sandbox for community packs. It cannot touch files, and what it stores is only the list of shows you follow plus a small index for finding episodes again.
@@ -64,13 +75,14 @@ Mochy is a music player, and a pack can only fill in what Mochy asks for. These 
 - **No resume.** Mochy does not remember where you stopped in an episode, except for the one that was playing when you closed the app. It has no "played" mark either.
 - **Music wording.** A show page says "songs" and "Album", and a publisher's page says "Albums".
 - **Sharing** an episode or show from Mochy's menus copies a YouTube Music link that leads nowhere. Mochy builds that link itself.
-- **Podcasts replace the music catalog** while the pack is on top (see Install). Mochy cannot show two catalogs side by side.
+- **As the whole catalog, podcasts replace your music** (see "Two ways to use it"). Mochy cannot show two catalogs side by side; next to your music the pack works as a search chip and Home shelves instead.
+- **Next to your music** Mochy shows a service's results with its own music headings, has no show page for them, and first tries to find each episode on YouTube Music. A podcast that is also on YouTube may play from there.
 - **Other audio sources go first.** If you have source packs ordered above the catalog in Mochy's source list, they are asked for every episode before this pack is, and one of them may play a song with a similar title instead. Keep the catalog first in that list while listening to podcasts.
 - **At the bottom of a show page** Mochy lists the "artists" of its songs, which here are the dates. Turning off "Show each episode's date" removes that.
 
 And some that come from the pack or from podcasts themselves:
 
-- **Tested without a phone.** The pack is covered by 61 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. How it behaves in the app was worked out by reading Mochy's source code, not by running it, and the tests use hand-written sample answers in Apple's format rather than the live service. Please open an issue if something misbehaves.
+- **Tested without a phone.** The pack is covered by 69 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. How it behaves in the app was worked out by reading Mochy's source code, not by running it, and the tests use hand-written sample answers in Apple's format rather than the live service. Please open an issue if something misbehaves.
 - Mochy caps a single download at 10 MB. For shows with an enormous feed the pack loads the first 8 MB, and if that fails it falls back to the latest 200 episodes from Apple.
 - Mochy's player does not open plain `http` links or follow a redirect from `https` to `http`. The pack asks for every feed and episode over `https`, which nearly all podcast hosts support; the rare one that does not will not play.
 - Video-only episodes are skipped.
@@ -81,13 +93,13 @@ And some that come from the pack or from podcasts themselves:
 You need Git and JDK 21. No Android Studio or Android SDK is required.
 
 ```sh
-./scripts/fetch-sdk.sh        # gets the mochypck SDK at the tested commit
+./scripts/fetch-sdk.sh        # gets the mochypck SDK and Mochy's module api at the tested commits
 ./gradlew :provider:pack      # runs the tests, builds and checks the pack
 ```
 
 The result is `provider/build/pack/mochy-podcasts-<version>.mochypck`.
 
-If you already have a checkout of the SDK, skip the first step and pass `-PmochypckDir=/path/to/mochypck`.
+The pack is built against Mochy 10.1's own module api and bridge (the script fetches only those two folders of the app), since that's what lets it sit next to the music catalog. If you already have checkouts, skip the first step and pass `-PmochypckDir=/path/to/mochypck -PmochyAppDir=/path/to/mochy-music`.
 
 ### Layout
 
@@ -95,9 +107,9 @@ If you already have a checkout of the SDK, skip the first step and pass `-Pmochy
 | --- | --- |
 | `pack/pack.json` | The pack's name, version and what it can do |
 | `pack/assets/` | Icon and banner |
-| `provider/src/main/kotlin/` | The module: Apple directory client, RSS and OPML readers, the catalog itself |
+| `provider/src/main/kotlin/` | The module: Apple directory client, RSS and OPML readers, the catalog and the service |
 | `provider/src/test/` | Tests and their sample data |
-| `scripts/fetch-sdk.sh` | Downloads the SDK the pack is built with |
+| `scripts/fetch-sdk.sh` | Downloads the SDK and the parts of Mochy the pack is built with |
 
 ## Credits
 

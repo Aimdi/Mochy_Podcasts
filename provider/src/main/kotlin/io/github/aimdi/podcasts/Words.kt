@@ -14,6 +14,11 @@ internal class Words private constructor(val locale: Locale, private val german:
     val latestEpisodes get() = if (german) "Neueste Folgen" else "Latest episodes"
     val genres get() = if (german) "Podcast-Kategorien" else "Podcast genres"
     val podcast get() = "Podcast"
+    val noAnswer get() = if (german) "Die Podcast-Suche antwortet gerade nicht" else "Podcast search isn't answering right now"
+    val offline get() = if (german) "Mochy ist offline, die Podcast-Suche braucht Internet" else "Mochy is offline, podcast search needs the internet"
+    val tooManyQuestions get() = if (german) "zu viele Anfragen, in einer Minute erneut versuchen" else "too many requests, try again in a minute"
+
+    val noAccount get() = if (german) "Kein Konto nötig" else "No account needed"
 
     fun topIn(genre: String) = if (german) "Top in $genre" else "Top in $genre"
     fun by(author: String) = if (german) "Podcast von $author" else "Podcast by $author"

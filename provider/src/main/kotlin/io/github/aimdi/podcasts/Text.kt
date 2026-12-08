@@ -40,6 +40,9 @@ internal object Text {
     /** the same link over https */
     fun https(url: String): String = if (url.startsWith("http://", ignoreCase = true)) "https://" + url.substring(7) else url
 
+    /** a name the way two spellings of it compare equal: no case, no spaces or punctuation */
+    fun nameKey(name: String?): String = name.orEmpty().lowercase().filter { it.isLetterOrDigit() }
+
     fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     /** "1:02:03", "62:03" or plain seconds, as feeds write a length */

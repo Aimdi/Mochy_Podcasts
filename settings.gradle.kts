@@ -1,4 +1,4 @@
-// Mochy Podcasts: a podcast catalog for Mochy Music, built into a .mochypck with the mochypck SDK
+// Mochy Podcasts: podcasts for Mochy Music, built into a .mochypck with the mochypck SDK
 @file:Suppress("UnstableApiUsage")
 
 pluginManagement {
@@ -24,7 +24,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "mochy-podcasts"
 
-// the mochypck SDK (module api, bridge and pack compiler) is built from source next to this project:
+// the mochypck SDK's pack compiler is built from source next to this project:
 // scripts/fetch-sdk.sh puts the pinned commit in sdk/mochypck, or point mochypckDir at your own checkout
 val sdkDir = file(providers.gradleProperty("mochypckDir").orElse("sdk/mochypck").get())
 check(File(sdkDir, "settings.gradle.kts").isFile) {

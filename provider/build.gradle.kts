@@ -1,12 +1,24 @@
-// the podcast provider: plain kotlin against the mochypck module api, turned into dex and packed into a .mochypck
+// the podcast provider: plain kotlin against Mochy's module api, turned into dex and packed into a .mochypck
 import groovy.json.JsonSlurper
 
 plugins {
     kotlin("jvm") version "2.3.10"
+    kotlin("plugin.serialization") version "2.3.10"
 }
 
 kotlin {
     jvmToolchain(21)
+}
+
+// Mochy's own module api and bridge (scripts/fetch-sdk.sh puts them in sdk/mochy-music, or point mochyAppDir at a
+// checkout of the app). They're built into the pack itself: the bridge is the half of the wire that runs inside the pack
+val appDir = rootProject.file(providers.gradleProperty("mochyAppDir").orElse("sdk/mochy-music").get())
+check(File(appDir, "modules/api/src/main/kotlin").isDirectory) {
+    "Mochy's module api isn't at $appDir. Run scripts/fetch-sdk.sh first, or pass -PmochyAppDir=/path/to/mochy-music"
+}
+sourceSets.main {
+    kotlin.srcDir(File(appDir, "modules/api/src/main/kotlin"))
+    kotlin.srcDir(File(appDir, "modules/bridge/src/main/kotlin"))
 }
 
 val packDir = rootProject.layout.projectDirectory.dir("pack")
@@ -20,15 +32,13 @@ val d8 by configurations.creating
 val mochypck by configurations.creating
 
 dependencies {
-    // the version is only a placeholder: settings.gradle.kts swaps these for the SDK checkout
-    implementation("com.github.realidkroo.mochypck:api:1.0.0")
-    implementation("com.github.realidkroo.mochypck:bridge:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
     testImplementation("junit:junit:4.13.2")
 
     d8("com.android.tools:r8lib:8.13.19@jar")
+    // the version is only a placeholder: settings.gradle.kts swaps it for the SDK checkout
     mochypck("com.github.realidkroo.mochypck:compiler:1.0.0")
 }
 

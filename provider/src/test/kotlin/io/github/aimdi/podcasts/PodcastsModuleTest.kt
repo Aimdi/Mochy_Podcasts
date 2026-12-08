@@ -30,7 +30,11 @@ import java.util.zip.ZipOutputStream
 
 class PodcastsModuleTest {
 
-    private fun module(host: FakeHost = FakeHost.withDirectory()) = PodcastsModule().also { it.attach(host) } to host
+    // the module starts in the phone's language until mochy tells it its own; these tests are written in english
+    private fun module(host: FakeHost = FakeHost.withDirectory()): Pair<PodcastsModule, FakeHost> {
+        java.util.Locale.setDefault(java.util.Locale.US)
+        return PodcastsModule().also { it.attach(host) } to host
+    }
 
     private val kelp = Ids.episodeId("i1500000001", "tidepool-0004")
     private val lowTide = Ids.episodeId("i1500000001", "tidepool-0001")
@@ -123,11 +127,11 @@ class PodcastsModuleTest {
         var time = 1_000_000L
         module.now = { time }
         repeat(30) { module.searchSuggestions("tidepool number $it") }
-        assertEquals(10, host.asked.size)
+        assertEquals(6, host.asked.size)
         // a minute later there's room again
         time += 61_000
         module.searchSuggestions("tidepool later")
-        assertEquals(11, host.asked.size)
+        assertEquals(7, host.asked.size)
     }
 
     @Test
@@ -334,7 +338,10 @@ class PodcastsModuleTest {
         val host = FakeHost()
         host.on("itunes.apple.com") { throw IOException("no network") }
         val (module, _) = module(host)
-        assertTrue(module.searchSummary("tidepool").summaries.isEmpty())
+        // one row that says why, rather than a bare "no results" that looks like the show doesn't exist
+        val why = module.searchSummary("tidepool").summaries.single().items.single() as AlbumItem
+        assertEquals("Podcast search isn't answering right now", why.title)
+        assertEquals("Podcast search isn't answering right now", module.search("tidepool", 20).albums.single().name)
         assertTrue(module.home().sections.isEmpty())
         assertNull(module.album(FakeHost.ShowAlbum))
         assertTrue(host.logs.isNotEmpty())
@@ -646,6 +653,104 @@ class PodcastsModuleTest {
         assertEquals(ItemsAdded.Problem(ItemProblem.NotAZip), fresh.addZip("notes.txt", "just some words".toByteArray()))
     }
 
+    // ---- next to the music catalog: the Podcasts chip in search, shelves on Home ----
+
+    @Test
+    fun theServiceSearchGivesEpisodesAsSongsAndShowsAsAlbums() = runBlocking {
+        val (module, _) = module()
+        val found = module.search("tidepool", 20)
+        assertEquals(listOf("Tidepool Radio", "Tide Tables After Dark"), found.albums.map { it.name })
+        assertEquals("Harbor Audio", found.albums.first().artist)
+        assertEquals("i1500000001", found.albums.first().id)
+        val episode = found.tracks.first()
+        assertEquals("Kelp Forests at Night", episode.title)
+        assertEquals("Tidepool Radio", episode.artist)
+        assertEquals("Tidepool Radio", episode.album)
+        assertEquals(3_723_000L, episode.durationMs)
+        // no show is called just "tidepool", so there's no big card on top
+        assertTrue(found.artists.isEmpty())
+        assertTrue(module.search("  ", 20).tracks.isEmpty())
+    }
+
+    @Test
+    fun aShowSearchedByItsNameComesOnTopWithItsNewestEpisodes() = runBlocking {
+        val (module, _) = module()
+        val found = module.search("tidepool radio", 20)
+        assertEquals("Tidepool Radio", found.artists.single().name)
+        assertEquals("i1500000001", found.artists.single().id)
+        // the feed's own newest episodes come first, then whatever else search found
+        assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), found.tracks.take(4).map { it.title })
+        // tapping a show in the list searches its name and publisher: that lands on the show too
+        assertEquals("Tidepool Radio", module.search("Tidepool Radio Harbor Audio", 20).artists.single().name)
+    }
+
+    @Test
+    fun anEpisodeFromTheServicePlaysByItsTitleAndShow() = runBlocking {
+        val (module, _) = module()
+        module.search("tidepool radio", 20)
+        // all mochy hands back for a service's song: title, the artists it split off, the album and the length
+        val query = TrackQuery("Low Tide", listOf("Tidepool Radio"), album = "Tidepool Radio")
+        val stream = (module.resolve(query, emptyMap()) as ResolveResult.Found).stream
+        assertEquals("https://cdn.example/tidepool/1.mp3", stream.url)
+        assertEquals("Low Tide", stream.matched.title)
+        // a show whose name mochy split at its "&" is still found by its album
+        val kelpQuery = TrackQuery("Kelp Forests at Night", listOf("Tidepool", "Radio"), album = "Tidepool Radio", durationMs = 3_723_000L)
+        assertEquals("https://cdn.example/tidepool/4.mp3?source=feed", (module.resolve(kelpQuery, emptyMap()) as ResolveResult.Found).stream.url)
+    }
+
+    @Test
+    fun aServiceEpisodeStillPlaysAfterARestart() = runBlocking {
+        val saved = HashMap<String, String>()
+        val (first, _) = module(FakeHost.withDirectory(saved))
+        first.search("tidepool radio", 20)
+
+        val (second, host) = module(FakeHost.withDirectory(saved))
+        val found = second.resolve(TrackQuery("Low Tide", listOf("Tidepool Radio"), album = "Tidepool Radio"), emptyMap())
+        assertEquals("https://cdn.example/tidepool/1.mp3", (found as ResolveResult.Found).stream.url)
+        assertTrue(host.asked.contains(FakeHost.Feed))
+    }
+
+    @Test
+    fun musicIsPassedOnAtOnceEvenNextToTheService() = runBlocking {
+        val (module, host) = module()
+        module.search("tidepool radio", 20)
+        val before = host.asked.size
+        // mochy asks every source ahead of youtube about every song, so a song that isn't an episode costs nothing
+        val song = TrackQuery("Espresso", listOf("Sabrina Carpenter"), album = "Short n' Sweet", durationMs = 175_000L)
+        assertTrue(module.resolve(song, emptyMap()) is ResolveResult.NotFound)
+        // an episode title the show doesn't have isn't played as something else
+        assertTrue(module.resolve(TrackQuery("Not an episode", listOf("Tidepool Radio"), album = "Tidepool Radio"), emptyMap()) is ResolveResult.NotFound)
+        assertEquals(before, host.asked.size)
+    }
+
+    @Test
+    fun homeGetsTopShowsUntilYouFollowSome() = runBlocking {
+        val (module, _) = module()
+        val shelves = module.personalizedShelves()
+        assertEquals(listOf("Top shows"), shelves.map { it.title })
+        assertEquals("Tidepool Radio", shelves.single().albums.first().name)
+        val episodes = module.albumTracks(shelves.single().albums.first())
+        assertEquals("Kelp Forests at Night", episodes.first().title)
+
+        module.addLink("1500000001")
+        val followed = module.personalizedShelves()
+        assertEquals("New episodes", followed.first().title)
+        val newest = module.playlistTracks(followed.first().playlists.single())
+        assertEquals("Kelp Forests at Night", newest.first().title)
+        // the show you follow isn't offered to you again among the popular ones
+        assertTrue(followed.drop(1).flatMap { it.albums }.none { it.id == "i1500000001" })
+    }
+
+    @Test
+    fun aRadioFromAShowPlaysItsNewestAndFromAnEpisodeWhatCameNext() = runBlocking {
+        val (module, _) = module()
+        module.search("tidepool radio", 20)
+        val fromShow = module.recommendations(seedArtists = listOf("i1500000001"), limit = 3)
+        assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates"), fromShow.map { it.title })
+        val fromEpisode = module.recommendations(seedTracks = listOf(lowTide), limit = 10)
+        assertEquals(listOf("Barnacles & Other Roommates", "The Limpet's Commute", "Kelp Forests at Night"), fromEpisode.map { it.title })
+    }
+
     // ---- what mochy checks before it lets the pack in ----
 
     @Test
@@ -656,7 +761,7 @@ class PodcastsModuleTest {
         assertTrue(spec.contains("\"id\": \"${module.info.id}\""))
         assertTrue(spec.contains("\"version\": \"${module.info.version}\""))
         assertTrue(spec.contains("\"entryClass\": \"${PodcastsModule::class.java.name}\""))
-        assertEquals(setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource), module.adds)
+        assertEquals(setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource, ModuleFeature.Integration), module.adds)
         assertTrue(Regex("^[a-z0-9][a-z0-9._-]{0,63}$").matches(module.info.id))
         assertEquals(setOf("country", "episodes", "order", "days"), module.fields.map { it.id }.toSet())
         module.fields.forEach { field -> assertTrue(field.id, field.options.isEmpty() || field.options.any { it.id == field.default }) }

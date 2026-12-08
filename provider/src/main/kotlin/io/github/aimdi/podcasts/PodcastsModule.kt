@@ -1,4 +1,6 @@
-// Mochy Podcasts: a catalog pack for Mochy Music (github.com/realidkroo/mochy-music) where shows are albums and episodes are songs.
+// Mochy Podcasts: podcasts for Mochy Music (github.com/realidkroo/mochy-music). Next to the music catalog it's a "service":
+// its own search source and shelves under Home, with episodes played straight from each show's rss feed. It can also be
+// the whole catalog instead, where shows are albums and episodes are songs.
 // Search and charts come from Apple's public podcast directory, episodes from each show's own rss feed.
 package io.github.aimdi.podcasts
 
@@ -7,6 +9,14 @@ import com.mochyy.mochymusic.module.CatalogSessionConfig
 import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.FieldKind
 import com.mochyy.mochymusic.module.HttpRequest
+import com.mochyy.mochymusic.module.IntegrationAlbum
+import com.mochyy.mochymusic.module.IntegrationArtist
+import com.mochyy.mochymusic.module.IntegrationCapability
+import com.mochyy.mochymusic.module.IntegrationPlaylist
+import com.mochyy.mochymusic.module.IntegrationProfile
+import com.mochyy.mochymusic.module.IntegrationSearchResult
+import com.mochyy.mochymusic.module.IntegrationShelf
+import com.mochyy.mochymusic.module.IntegrationTrack
 import com.mochyy.mochymusic.module.ItemListModule
 import com.mochyy.mochymusic.module.ItemProblem
 import com.mochyy.mochymusic.module.ItemsAdded
@@ -19,6 +29,7 @@ import com.mochyy.mochymusic.module.ModuleHost
 import com.mochyy.mochymusic.module.ModuleInfo
 import com.mochyy.mochymusic.module.ModuleItem
 import com.mochyy.mochymusic.module.ResolveResult
+import com.mochyy.mochymusic.module.ServiceIntegrationModule
 import com.mochyy.mochymusic.module.SourceModule
 import com.mochyy.mochymusic.module.SourceStream
 import com.mochyy.mochymusic.module.StreamFormat
@@ -64,28 +75,41 @@ import kotlinx.serialization.json.put
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipInputStream
 
-class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule {
+class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, ModuleFields, ItemListModule {
 
     override val info = ModuleInfo(
         id = Id,
         name = "Podcasts",
         version = Version,
-        description = "Search, browse and play podcasts. Shows are albums, episodes are songs.",
+        description = "Search, follow and play podcasts, next to your music.",
         apiVersion = MODULE_API_VERSION,
         sourceUrl = SourceUrl,
         author = "aimdi",
     )
 
-    override val adds: Set<ModuleFeature> = setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource)
+    override val adds: Set<ModuleFeature> = setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource, ModuleFeature.Integration)
+
+    /**
+     * What makes Podcasts usable next to YouTube Music: Mochy only ever uses one catalog, but every service with
+     * Search becomes a chip in search, and every one with MadeForYou adds its shelves under Home.
+     */
+    override val integrationCapabilities: Set<IntegrationCapability> = setOf(IntegrationCapability.Search, IntegrationCapability.MadeForYou)
 
     /** the clock, so a test can make an hour pass */
     internal var now: () -> Long = System::currentTimeMillis
 
     private var host: ModuleHost? = null
     private val directory = AppleDirectory(::getText)
+    private val openDirectories = OpenDirectories(::getText)
+
+    // the last time a directory didn't answer, and what it said: shown in place of a bare "no results"
+    @Volatile private var troubleAt = 0L
+    @Volatile private var trouble = ""
+    @Volatile private var appleRestsUntil = 0L
 
     // what's been looked at lately. none of it is needed to play: an episode is found again from its show's feed
     private val shows = Remembered<String, Show>(600, 24 * Hour) { now() }
@@ -98,19 +122,21 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     private val suggestionTimes = ArrayDeque<Long>()
 
     @Volatile private var subscriptions: List<Show> = emptyList()
-    @Volatile private var region = "us"
+    // only the catalog in use hears mochy's language and region; next to another catalog the phone's own are used
+    @Volatile private var region = Locale.getDefault().country.lowercase().takeIf { CountryCode.matches(it) } ?: "us"
     @Volatile private var offline = false
     @Volatile private var countryPick = Auto
     @Volatile private var episodeLimit = 100
     @Volatile private var oldestFirst = false
     @Volatile private var showDays = true
-    @Volatile private var words = Words.of("en")
+    @Volatile private var words = Words.of(Locale.getDefault().toLanguageTag())
 
     // ---- the module itself ----
 
     override fun attach(host: ModuleHost) {
         this.host = host
         subscriptions = readSubscriptions(host)
+        readNames(host)
     }
 
     override val fields: List<ModuleField> = listOf(
@@ -212,6 +238,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
                 ),
             )
         }
+        val began = now()
         val (foundShows, foundEpisodes) = coroutineScope {
             val a = async(Dispatchers.IO) { searchShows(text, FullSearchShows) }
             val b = async(Dispatchers.IO) { searchEpisodes(text, 25) }
@@ -219,6 +246,9 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         }
         // mochy always heads the first section "Exact matches", whatever it's called here. so the shows named like what
         // was typed go there, and every other show sits under a heading of its own that does say Podcasts
+        if (foundShows.isEmpty() && foundEpisodes.isEmpty()) {
+            return@io SearchSummaryPage(listOfNotNull(whyNothing(began)?.let { SearchSummary(words.podcasts, listOf(it)) }))
+        }
         val typed = text.lowercase()
         val exact = foundShows.filter { it.title.lowercase().startsWith(typed) }.take(ExactMatches).ifEmpty { foundShows.take(1) }
         val others = foundShows - exact.toSet()
@@ -244,6 +274,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
                 },
             )
         }
+        val began = now()
         val items: List<CatalogItem> = when (filter.value) {
             SearchFilter.FILTER_ALBUM.value -> searchShows(text, 50).map(::albumOf)
             SearchFilter.FILTER_ARTIST.value -> searchAuthors(text).map { ArtistItem(id = Ids.ArtistPrefix + it.id, title = it.name, channelId = Ids.ArtistPrefix + it.id) }
@@ -253,7 +284,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
                 (if (subscriptions.isEmpty()) emptyList() else listOf(newEpisodesPlaylist(null))) + searchShows(text, 50).map(::albumOf)
             else -> searchEpisodes(text, 50).map { (show, episode) -> songOf(episode, show) }
         }
-        SearchResult(items)
+        SearchResult(items.ifEmpty { listOfNotNull(whyNothing(began)) })
     }
 
     /**
@@ -282,7 +313,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     @Suppress("UNCHECKED_CAST")
     private fun suggestedShows(text: String): List<Show> {
         (searches.get("$country|shows|$FullSearchShows|${text.lowercase()}") as? List<Show>)?.let { return it }
-        if (!mayAskForSuggestions()) return emptyList()
+        if (appleResting() || !mayAskForSuggestions()) return emptyList()
         return searchShows(text, FullSearchShows)
     }
 
@@ -320,14 +351,25 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
 
     private class NoShow(val problem: ItemProblem) : Exception()
 
+    /**
+     * Apple's directory first, in the listener's country. If it says no to the country it's asked again without one,
+     * and if it has nothing or isn't answering at all, two open directories are asked instead.
+     */
     private fun searchShows(query: String, limit: Int): List<Show> = searched("shows|$limit|$query") {
-        directory.searchShows(query, country, limit).onEach(::note)
+        val began = now()
+        var found = directory.searchShows(query, country, limit)
+        if (found.isEmpty() && failedSince(began) && !appleResting()) found = directory.searchShows(query, null, limit)
+        if (found.isEmpty()) found = openDirectories.searchShows(query, limit)
+        found.map(::note)
     }
 
     private fun searchEpisodes(query: String, limit: Int): List<Pair<Show, Episode>> = searched("episodes|$limit|$query") {
-        directory.searchEpisodes(query, country, limit).map { (found, episode) ->
+        val began = now()
+        var found = directory.searchEpisodes(query, country, limit)
+        if (found.isEmpty() && failedSince(began) && !appleResting()) found = directory.searchEpisodes(query, null, limit)
+        found.map { (listed, episode) ->
             // an episode in the results can be played straight away, so its show has to be findable again after a restart
-            val show = note(found)
+            val show = note(listed)
             keep(show)
             episodes.put(episode.id, episode)
             show to episode
@@ -335,6 +377,25 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     }
 
     private fun searchAuthors(query: String): List<Author> = searched("authors|$query") { directory.searchAuthors(query, country, 20) }
+
+    private fun failedSince(time: Long) = troubleAt >= time
+
+    private fun appleResting() = now() < appleRestsUntil
+
+    /**
+     * What a search that found nothing shows when the reason is a directory that didn't answer: one row that says so.
+     * "No results" alone can't be told apart from a show that doesn't exist.
+     */
+    private fun whyNothing(began: Long): AlbumItem? {
+        if (!failedSince(began) && !offline) return null
+        return AlbumItem(
+            browseId = Ids.ShowPrefix + "help",
+            playlistId = Ids.ShowPrefix + "help",
+            title = if (offline) words.offline else words.noAnswer,
+            artists = listOf(CatalogArtistRef(if (offline) words.podcast else trouble.ifBlank { words.podcast })),
+            thumbnail = "",
+        )
+    }
 
     @Suppress("UNCHECKED_CAST")
     private fun <T : Any> searched(key: String, load: () -> List<T>): List<T> {
@@ -411,13 +472,20 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         )
     }
 
-    // what came out lately in the shows you follow, newest first, and never one show filling the whole row
     private suspend fun latestFromFollowed(
         followed: List<Show>,
         perShow: Int = PerShowOnHome,
         days: Long = NewEpisodeDays,
         limit: Int = NewEpisodesOnHome,
-    ): List<SongItem> = coroutineScope {
+    ): List<SongItem> = latest(followed, perShow, days, limit).map { (show, episode) -> songOf(episode, show) }
+
+    // what came out lately in the shows you follow, newest first, and never one show filling the whole row
+    private suspend fun latest(
+        followed: List<Show>,
+        perShow: Int,
+        days: Long,
+        limit: Int,
+    ): List<Pair<Show, Episode>> = coroutineScope {
         val loaded = followed.take(MaxFollowedOnHome).map { show ->
             async(Dispatchers.IO) { runCatching { loadFeed(show.key) }.getOrNull() }
         }.awaitAll().filterNotNull()
@@ -427,9 +495,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         }
         // a quiet month still shows where each show stands
         val picked = recent.ifEmpty { loaded.mapNotNull { feed -> feed.episodes.firstOrNull()?.let { feed.show to it } } }
-        picked.sortedByDescending { (_, episode) -> episode.publishedMs ?: 0L }
-            .take(limit)
-            .map { (show, episode) -> songOf(episode, show) }
+        picked.sortedByDescending { (_, episode) -> episode.publishedMs ?: 0L }.take(limit)
     }
 
     private fun topShows(genreId: Int?): List<Show> {
@@ -574,7 +640,20 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
             val songs = if (endpoint.playlistId == NewEpisodesPlaylist) playlist(NewEpisodesPlaylist)?.songs.orEmpty() else endpoint.playlistId?.let(::albumSongsOf).orEmpty()
             return@io NextResult(items = songs, currentIndex = if (songs.isEmpty()) null else 0, endpoint = endpoint)
         }
-        val (episode, show) = find(id) ?: return@io null
+        val (episode, itsShow, after) = upNext(id) ?: return@io null
+        NextResult(
+            title = itsShow.title,
+            items = (listOf(itsShow to episode) + after).distinctBy { it.second.id }.map { (from, it) -> songOf(it, from, inShow = true) },
+            currentIndex = 0,
+            relatedEndpoint = BrowseEndpoint(browseId = Ids.RelatedPrefix + id),
+            endpoint = endpoint,
+        )
+    }
+
+    private data class UpNext(val episode: Episode, val show: Show, val after: List<Pair<Show, Episode>>)
+
+    private fun upNext(id: String): UpNext? {
+        val (episode, show) = find(id) ?: return null
         val feed = runCatching { loadFeed(episode.showKey) }.getOrNull()
         val itsShow = feed?.show ?: show
         val at = feed?.episodes?.indexOfFirst { it.id == id } ?: -1
@@ -584,13 +663,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
             val older = if (feed != null && at >= 0) feed.episodes.drop(at + 1).take(OlderUpNext) else emptyList()
             elsewhere + older.map { itsShow to it }
         }
-        NextResult(
-            title = itsShow.title,
-            items = (listOf(itsShow to episode) + after).distinctBy { it.second.id }.map { (from, it) -> songOf(it, from, inShow = true) },
-            currentIndex = 0,
-            relatedEndpoint = BrowseEndpoint(browseId = Ids.RelatedPrefix + id),
-            endpoint = endpoint,
-        )
+        return UpNext(episode, itsShow, after)
     }
 
     // the newest episode of each other followed show whose feed is already at hand, newest first
@@ -644,21 +717,23 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     }
 
     /**
-     * Lets an episode saved to the library keep playing while another pack is the one behind Home and Search.
-     * Only ids of shows this module has opened before are looked at; every other song is passed on at once, without a request.
+     * Plays an episode wherever it was found. Next to the music catalog Mochy plays a service's episode by asking each
+     * source in turn with only its title, show and length; as the catalog it hands over the episode's own id.
+     * Only shows this module has handed out before are looked at: every other song is passed on at once, without a request.
      */
     override suspend fun resolve(track: TrackQuery, picks: Map<String, String>): ResolveResult = diagnose(track, picks) {}
 
     override suspend fun diagnose(track: TrackQuery, picks: Map<String, String>, report: (DiagnosticStep) -> Unit): ResolveResult = io {
         val step = "Find the episode"
-        val id = track.videoId?.takeIf(Ids::isEpisodeId)
-        if (id == null || !isKnown(id)) {
+        val id = track.videoId?.takeIf(Ids::isEpisodeId)?.takeIf(::isKnown)
+        val showKey = if (id == null) showNamedIn(track) else null
+        if (id == null && showKey == null) {
             report(DiagnosticStep(step, false, "Not a podcast episode"))
             return@io ResolveResult.NotFound("Not a podcast episode")
         }
         report(DiagnosticStep(step, null, "Reading the show's feed…"))
         val found = try {
-            find(id)
+            if (id != null) find(id) else findByTitle(showKey!!, track)
         } catch (e: IOException) {
             report(DiagnosticStep(step, false, "The show's feed didn't answer"))
             return@io ResolveResult.Unavailable("The show's feed didn't answer")
@@ -697,6 +772,23 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     private fun playable(url: String, forDownloadToo: Boolean): String {
         val secure = Text.https(url)
         return if (forDownloadToo && '?' !in secure && '#' !in secure) "$secure?from=mochy" else secure
+    }
+
+    // the show a song's album (or artist) names, when that's a show whose episodes were handed out here
+    private fun showNamedIn(track: TrackQuery): String? =
+        (listOfNotNull(track.album) + track.artists + track.artists.joinToString(" ")).firstNotNullOfOrNull { names[Text.nameKey(it)] }
+
+    // the episode with this title in the show's feed; of two with one title the one as long as the song, else the newest
+    private fun findByTitle(showKey: String, track: TrackQuery): Pair<Episode, Show>? {
+        val feed = loadFeed(showKey) ?: return null
+        val title = Text.nameKey(track.title)
+        val same = feed.episodes.filter { Text.nameKey(it.title) == title }
+        val seconds = track.durationMs?.div(1000)
+        val episode = same.firstOrNull { e -> seconds != null && e.durationSec?.let { kotlin.math.abs(it - seconds) <= 3 } == true }
+            ?: same.firstOrNull()
+            ?: return null
+        episodes.put(episode.id, episode)
+        return episode to feed.show
     }
 
     private fun isKnown(episodeId: String): Boolean =
@@ -783,13 +875,29 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     private fun getText(url: String): String? {
         if (offline) return null
         val h = host ?: return null
+        val site = url.substringAfter("://").substringBefore('/')
+        val apple = site == AppleDirectory.Host
+        // apple answers about twenty questions a minute and then refuses for a while: asking on only makes that longer
+        if (apple && appleResting()) return null.also { noteTrouble("$site: ${words.tooManyQuestions}") }
         return try {
             val answer = h.http(HttpRequest(url, headers = mapOf("User-Agent" to UserAgent, "Accept" to "application/json")))
-            if (answer.ok) answer.text else null.also { h.log("${AppleDirectory.Host} answered ${answer.code}") }
+            if (answer.ok) {
+                answer.text
+            } else {
+                if (apple && (answer.code == 403 || answer.code == 429)) appleRestsUntil = now() + AppleRest
+                noteTrouble("$site: HTTP ${answer.code}")
+                null
+            }
         } catch (e: Exception) {
-            h.log("${AppleDirectory.Host} didn't answer: ${e.message}")
+            noteTrouble("$site: ${e.message ?: e.javaClass.simpleName}")
             null
         }
+    }
+
+    private fun noteTrouble(what: String) {
+        trouble = what.take(120)
+        troubleAt = now()
+        host?.log(what)
     }
 
     // ---- what's remembered ----
@@ -866,6 +974,175 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
             endpoint = WatchEndpoint(videoId = episode.id),
             externalShareUrl = episode.link ?: show.link ?: episode.audioUrl,
         )
+    }
+
+    // ---- next to the music catalog: a service with its own search and shelves ----
+
+    override fun profile(): IntegrationProfile =
+        IntegrationProfile(displayName = info.name, planLabel = words.noAccount, profileUrl = SourceUrl)
+
+    /**
+     * Search with Podcasts picked above the results. Mochy lists a service's answer as songs, artists and albums:
+     * episodes are the songs, shows the albums. A show named exactly like what was typed also comes as an "artist",
+     * so it gets the big card on top, which plays its newest episodes, and its own newest episodes head the songs.
+     * Tapping a show in the list searches for it by name and publisher, which lands right here again.
+     */
+    override suspend fun search(query: String, limit: Int): IntegrationSearchResult = io {
+        val text = query.trim()
+        if (text.isEmpty()) return@io IntegrationSearchResult()
+        if (looksLikeLink(text)) {
+            val show = showAt(text).getOrNull() ?: return@io IntegrationSearchResult()
+            return@io IntegrationSearchResult(
+                tracks = newestOf(show, limit).map { (from, episode) -> trackOf(episode, from) },
+                albums = listOf(showAlbum(show)),
+                artists = listOf(showArtist(show)),
+            ).also { saveNames() }
+        }
+        val began = now()
+        val (foundShows, foundEpisodes) = coroutineScope {
+            val a = async(Dispatchers.IO) { searchShows(text, FullSearchShows) }
+            // the same question the catalog's search asks, so the answers are shared
+            val b = async(Dispatchers.IO) { searchEpisodes(text, 25) }
+            a.await() to b.await()
+        }
+        if (foundShows.isEmpty() && foundEpisodes.isEmpty()) {
+            return@io IntegrationSearchResult(albums = listOfNotNull(whyNothing(began)?.let { IntegrationAlbum(id = it.browseId, name = it.title, artist = it.artists?.firstOrNull()?.name.orEmpty()) }))
+        }
+        val typed = Text.nameKey(text)
+        val named = foundShows.firstOrNull { Text.nameKey(it.title) == typed || Text.nameKey(it.title + it.author) == typed }
+        val own = named?.let { runCatching { newestOf(it, ShowEpisodesInSearch) }.getOrNull() }.orEmpty()
+        val tracks = (own + foundEpisodes).distinctBy { it.second.id }.take(maxOf(limit, own.size))
+        IntegrationSearchResult(
+            tracks = tracks.map { (show, episode) -> trackOf(episode, show) },
+            albums = foundShows.map(::showAlbum),
+            artists = listOfNotNull(named?.let(::showArtist)),
+        ).also { saveNames() }
+    }
+
+    /**
+     * The shelves Podcasts adds under Home: what's new in the shows you follow, and a row of popular shows, from the
+     * genre you follow most or the overall chart. Mochy shows a row only once it has at least four episodes for it.
+     */
+    override suspend fun personalizedShelves(): List<IntegrationShelf> = io {
+        val followed = subscriptions
+        val shelves = ArrayList<IntegrationShelf>()
+        if (followed.isNotEmpty()) {
+            shelves += IntegrationShelf(
+                id = "followed",
+                title = words.newEpisodes,
+                playlists = listOf(IntegrationPlaylist(id = NewEpisodesPlaylist, name = words.newEpisodes, ownerName = info.name)),
+            )
+        }
+        val genre = if (followed.isEmpty()) null else homeGenres(followed).firstOrNull()
+        val keys = followed.map { it.key }.toSet()
+        val top = runCatching { topShows(genre?.id) }.getOrDefault(emptyList()).filter { it.key !in keys }.take(HomeShows)
+        if (top.isNotEmpty()) {
+            shelves += IntegrationShelf(
+                id = "top",
+                title = genre?.let { words.topIn(words.genre(it)) } ?: words.topShows,
+                albums = top.map(::showAlbum),
+            )
+        }
+        shelves
+    }
+
+    override suspend fun playlistTracks(playlist: IntegrationPlaylist): List<IntegrationTrack> = io {
+        if (playlist.id != NewEpisodesPlaylist) return@io emptyList()
+        latest(subscriptions, PerShowOnHome, NewEpisodeDays, NewEpisodesOnHome).map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
+    }
+
+    override suspend fun albumTracks(album: IntegrationAlbum): List<IntegrationTrack> = io {
+        newestOf(showFor(album.id), episodeLimit.coerceAtMost(ServiceShowEpisodes)).map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
+    }
+
+    /**
+     * What a radio started from search plays. From a show (the big card on top): its newest episodes. From an
+     * episode: the ones that came out after it, then the newest of the other shows you follow, then older ones.
+     */
+    override suspend fun recommendations(seedTracks: List<String>, seedArtists: List<String>, limit: Int): List<IntegrationTrack> = io {
+        val fromShows = seedArtists.flatMap { key -> runCatching { newestOf(showFor(key), limit) }.getOrDefault(emptyList()) }
+        val fromEpisodes = seedTracks.flatMap { id -> runCatching { upNext(id)?.after }.getOrNull().orEmpty() }
+        (fromShows + fromEpisodes).distinctBy { it.second.id }.filter { it.second.id !in seedTracks }.take(limit)
+            .map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
+    }
+
+    override fun shareUrlFor(kind: String, id: String): String? = when (kind) {
+        "album", "artist" -> showFor(id).let { it.link ?: it.feedUrl }
+        else -> episodes.get(id)?.let { it.link ?: Text.https(it.audioUrl) }
+    }
+
+    private fun newestOf(show: Show, count: Int): List<Pair<Show, Episode>> {
+        val feed = loadFeed(show.key) ?: return emptyList()
+        return feed.episodes.take(count).map { feed.show to it }
+    }
+
+    /**
+     * An episode the way Mochy shows a service's song: the show is its artist and its album. That's also all Mochy
+     * hands back when it's played, so the show's name is written down here, to find the episode again by its title.
+     */
+    private fun trackOf(episode: Episode, show: Show): IntegrationTrack {
+        rememberName(show)
+        episodes.put(episode.id, episode)
+        return IntegrationTrack(
+            id = episode.id,
+            title = episode.title,
+            artist = show.title,
+            album = show.title,
+            durationMs = episode.durationSec?.let { it * 1000L },
+            artworkUrl = episode.image ?: show.image,
+            shareUrl = episode.link ?: show.link ?: Text.https(episode.audioUrl),
+            sourceId = episode.id,
+        )
+    }
+
+    private fun showAlbum(show: Show) = IntegrationAlbum(
+        id = show.key,
+        name = show.title,
+        artist = show.author,
+        artworkUrl = show.image,
+        shareUrl = show.link ?: show.feedUrl,
+    )
+
+    private fun showArtist(show: Show) = IntegrationArtist(
+        id = show.key,
+        name = show.title,
+        genres = listOfNotNull(show.author.takeIf { it.isNotBlank() }),
+        artworkUrl = show.image,
+        shareUrl = show.link ?: show.feedUrl,
+    )
+
+    // shows by name, for playing an episode Mochy only knows by title and show. kept as one line per show, newest last
+    private val names = ConcurrentHashMap<String, String>()
+    private val nameOrder = ArrayDeque<String>()
+    @Volatile private var namesChanged = false
+
+    private fun readNames(host: ModuleHost) {
+        val saved = runCatching { host.storage.get(NamesKey) }.getOrNull() ?: return
+        synchronized(nameOrder) {
+            saved.lineSequence().mapNotNull { line -> line.split('\t').takeIf { it.size == 2 } }.forEach { (name, key) ->
+                if (names.put(name, key) == null) nameOrder.addLast(name)
+            }
+        }
+    }
+
+    private fun rememberName(show: Show) {
+        val name = Text.nameKey(show.title).takeIf { it.isNotEmpty() } ?: return
+        if (names[name] == show.key) return
+        keep(show)
+        synchronized(nameOrder) {
+            if (names.put(name, show.key) == null) nameOrder.addLast(name)
+            while (nameOrder.size > MaxNames) names.remove(nameOrder.removeFirst())
+            namesChanged = true
+        }
+    }
+
+    private fun saveNames() {
+        if (!namesChanged) return
+        val text = synchronized(nameOrder) {
+            namesChanged = false
+            nameOrder.joinToString("\n") { "$it\t${names[it]}" }
+        }
+        runCatching { host?.storage?.set(NamesKey, text) }
     }
 
     // ---- shows you follow ----
@@ -1019,7 +1296,7 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.3.0"
+        const val Version = "1.4.0"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1034,11 +1311,14 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         private const val ShowOfHash = "s."
         private const val FeedOfShow = "f."
         private const val FollowedKey = "followed"
+        private const val NamesKey = "names"
+        private const val MaxNames = 400
 
         private const val Minute = 60_000L
         private const val Hour = 60 * Minute
         // apple's search answers about twenty questions a minute; typing gets part of that, the rest stays for real searches
-        private const val SuggestionsPerMinute = 10
+        private const val SuggestionsPerMinute = 6
+        private const val AppleRest = Minute
         private const val SuggestionSize = 8
         private const val SuggestionsAtHand = 4
         private const val SuggestionQueries = 5
@@ -1059,6 +1339,9 @@ class PodcastsModule : CatalogModule, SourceModule, ModuleFields, ItemListModule
         private const val OlderUpNext = 10
         private const val RelatedEpisodes = 10
         private const val ShelfSize = 20
+        private const val ShowEpisodesInSearch = 10
+        private const val ServiceShowEpisodes = 50
+        private const val HomeShows = 4
         private const val UpNextSize = 25
         private const val RememberedPerFeed = 60
         private const val MaxFollowed = 300

@@ -17,21 +17,24 @@ internal data class Genre(val id: Int, val name: String, val color: Long)
 /** [get] fetches a link and gives back its text, or null when the answer wasn't a good one */
 internal class AppleDirectory(private val get: (url: String) -> String?) {
 
-    fun searchShows(query: String, country: String, limit: Int): List<Show> =
-        results("$Base/search?media=podcast&entity=podcast&limit=$limit&country=$country&term=${Text.encode(query)}")
+    /** [country] null asks without one, which apple answers from its us storefront */
+    fun searchShows(query: String, country: String?, limit: Int): List<Show> =
+        results("$Base/search?media=podcast&entity=podcast&limit=$limit${inCountry(country)}&term=${Text.encode(query)}")
             .mapNotNull(::showOf)
 
     /** each episode comes with the show it belongs to, enough to list both */
-    fun searchEpisodes(query: String, country: String, limit: Int): List<Pair<Show, Episode>> =
-        results("$Base/search?media=podcast&entity=podcastEpisode&limit=$limit&country=$country&term=${Text.encode(query)}")
+    fun searchEpisodes(query: String, country: String?, limit: Int): List<Pair<Show, Episode>> =
+        results("$Base/search?media=podcast&entity=podcastEpisode&limit=$limit${inCountry(country)}&term=${Text.encode(query)}")
             .mapNotNull { row -> showOfEpisode(row)?.let { show -> episodeOf(row, show)?.let { show to it } } }
 
-    fun searchAuthors(query: String, country: String, limit: Int): List<Author> =
-        results("$Base/search?media=podcast&entity=podcastAuthor&limit=$limit&country=$country&term=${Text.encode(query)}")
+    fun searchAuthors(query: String, country: String?, limit: Int): List<Author> =
+        results("$Base/search?media=podcast&entity=podcastAuthor&limit=$limit${inCountry(country)}&term=${Text.encode(query)}")
             .mapNotNull { row ->
                 val id = row.long("artistId") ?: return@mapNotNull null
                 Author(id, row.text("artistName") ?: return@mapNotNull null)
             }
+
+    private fun inCountry(country: String?) = if (country == null) "" else "&country=$country"
 
     fun show(itunesId: Long): Show? = results("$Base/lookup?id=$itunesId&entity=podcast").firstNotNullOfOrNull(::showOf)
 
