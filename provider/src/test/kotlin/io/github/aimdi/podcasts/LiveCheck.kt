@@ -170,6 +170,36 @@ class LiveCheck {
         }
     }
 
+    /** podcast mode: the grid on the search page, a show's tile, following from its page, and the lists */
+    @Test
+    fun theHubOnTheSearchPage() = runBlocking {
+        val (module, _) = module()
+        val page = module.search("radiolab", 25)
+        println("  'radiolab': artists rows: " + page.artists.joinToString(" | ") { "${it.name} (${it.genres.firstOrNull()})" })
+        val row = page.artists.firstOrNull { it.name.startsWith("＋") } ?: return@runBlocking println("  !! NO FOLLOW ROW")
+        time("tap follow") {
+            runBlocking {
+                val after = module.search(row.name, 25)
+                println("  after the tap: following ${module.items.map { it.name }}; rows: " + after.artists.joinToString { it.name } + "; episodes ${after.tracks.size}")
+            }
+        }
+        val tiles = module.categories()
+        tiles.groupBy { it.subtitle }.forEach { (section, items) ->
+            println("  section '$section': " + items.take(6).joinToString(" | ") { "${it.title}${if (it.artworkUrl != null) " [cover]" else ""}" })
+        }
+        for (name in listOf("New episodes", "Popular now")) {
+            time(name) {
+                runBlocking {
+                    val list = module.search(name, 25)
+                    println("  '$name': ${list.tracks.size} episodes: " + list.tracks.take(3).joinToString(" | ") { "${it.title.take(30)} [${it.artist}]" })
+                }
+            }
+        }
+        val show = tiles.first { it.subtitle == "Your shows" }
+        val its = module.search(show.query!!, 25)
+        println("  tile '${show.title}': top card ${its.artists.firstOrNull()?.name}, ${its.tracks.size} episodes, rows: " + its.artists.drop(1).joinToString { it.name })
+    }
+
     @Test
     fun homeAndCharts() = runBlocking {
         val (module, _) = module()

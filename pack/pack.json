@@ -1,8 +1,8 @@
 {
   "id": "io.github.aimdi.podcasts",
   "name": "Mochy Podcasts",
-  "version": "1.8.0",
-  "versionCode": 21,
+  "version": "1.9.0",
+  "versionCode": 22,
   "description": "Podcasts next to your music: a podcast library with every show's episodes (Settings → Modules → Podcasts → Open integration), a Podcasts chip in search, topics like Comedy or News, new episodes of the shows you follow on Home, show notes in the player's About song page, and every episode played straight from its show's feed. No account, no key.",
   "author": "aimdi",
   "sourceUrl": "https://github.com/aimdi/mochy_podcasts",

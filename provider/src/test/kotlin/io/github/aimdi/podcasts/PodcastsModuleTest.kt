@@ -744,19 +744,19 @@ class PodcastsModuleTest {
         assertEquals("✓ Following", after.first().releaseYear)
         assertTrue(after.drop(1).none { it.releaseYear == "✓ Following" })
         // a tap searches name and publisher only, so the mark doesn't change where it lands
-        assertEquals("Tidepool Radio", module.search("${after.first().name} ${after.first().artist}", 20).artists.single().name)
+        assertEquals("Tidepool Radio", module.search("${after.first().name} ${after.first().artist}", 20).artists.first().name)
     }
 
     @Test
     fun aShowSearchedByItsNameComesOnTopWithItsNewestEpisodes() = runBlocking {
         val (module, _) = module()
         val found = module.search("tidepool radio", 20)
-        assertEquals("Tidepool Radio", found.artists.single().name)
-        assertEquals("i1500000001", found.artists.single().id)
+        assertEquals("Tidepool Radio", found.artists.first().name)
+        assertEquals("i1500000001", found.artists.first().id)
         // the feed's own newest episodes come first, then whatever else search found
         assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), found.tracks.take(4).map { it.title })
         // tapping a show in the list searches its name and publisher: that lands on the show too
-        assertEquals("Tidepool Radio", module.search("Tidepool Radio Harbor Audio", 20).artists.single().name)
+        assertEquals("Tidepool Radio", module.search("Tidepool Radio Harbor Audio", 20).artists.first().name)
     }
 
     @Test
@@ -783,7 +783,7 @@ class PodcastsModuleTest {
     @Test
     fun genresFillTheGridOnTheSearchPage() = runBlocking {
         val (module, host) = module()
-        val genres = module.categories()
+        val genres = module.categories().filter { it.subtitle == "Podcast genres" }
         assertEquals(AppleDirectory.Genres.size, genres.size)
         val comedy = genres.first { it.title == "Comedy" }
         assertEquals("Comedy", comedy.query)
@@ -858,7 +858,7 @@ class PodcastsModuleTest {
         val found = module.search("tidepool radio", 20)
         assertTrue(System.currentTimeMillis() - began < 1_400)
         // the directory's short list stands in for the feed
-        assertEquals("Tidepool Radio", found.artists.single().name)
+        assertEquals("Tidepool Radio", found.artists.first().name)
         assertEquals("Kelp Forests at Night", found.tracks.first().title)
         assertEquals("Tidepool Radio", found.tracks.first().artist.substringBefore(" · "))
         // and the feed keeps loading, so the show opens with every episode once it's in
@@ -878,7 +878,7 @@ class PodcastsModuleTest {
             HttpResponse(200, """{"resultCount":0,"results":[]}""".toByteArray())
         })
         val found = module.search("Tidepool Radio Harbor Audio", 20)
-        assertEquals("Tidepool Radio", found.artists.single().name)
+        assertEquals("Tidepool Radio", found.artists.first().name)
         assertEquals("Kelp Forests at Night", found.tracks.first().title)
     }
 
@@ -1094,6 +1094,87 @@ class PodcastsModuleTest {
         // with the day turned off it's the show alone
         module.onFields(mapOf("days" to "false"))
         assertEquals("Tidepool Radio", module.albumTracks(show).first().artist)
+    }
+
+    @Test
+    fun aShowIsFollowedAndLetGoFromItsPageInSearch() = runBlocking {
+        val (module, host) = module()
+        val page = module.search("tidepool radio", 25)
+        // under the show's episodes mochy lists the "artists": the show, and the row that follows it
+        assertEquals(listOf("Tidepool Radio", "＋ Follow Tidepool Radio"), page.artists.map { it.name })
+        assertEquals("Tap to follow · new episodes on Home", page.artists[1].genres.single())
+        assertEquals(2, page.artists.map { it.id }.distinct().size)
+        // while typing or for a picture mochy runs small searches: those never follow anything
+        module.search(page.artists[1].name, 6)
+        assertTrue(module.items.isEmpty())
+        // a tap on the row searches its name, which follows the show and shows its page again
+        val followed = module.search(page.artists[1].name, 25)
+        assertEquals(listOf("Tidepool Radio"), module.items.map { it.name })
+        assertEquals("✕ Unfollow Tidepool Radio", followed.artists.single().name)
+        assertEquals("✓ Following · tap to unfollow", followed.artists.single().genres.single())
+        assertEquals("✓ Following", followed.albums.single().releaseYear)
+        assertEquals(4, followed.tracks.size)
+        // doing it twice changes nothing
+        module.search(page.artists[1].name, 25)
+        assertEquals(1, module.items.size)
+        // the show's page now offers to let go of it, and that works the same way
+        val again = module.search("tidepool radio", 25)
+        assertEquals("✕ Unfollow Tidepool Radio", again.artists[1].name)
+        val gone = module.search(again.artists[1].name, 25)
+        assertTrue(module.items.isEmpty())
+        assertEquals("＋ Follow Tidepool Radio", gone.artists.single().name)
+        // typed words are a search like any other: only the row's own mark is a command
+        val before = host.asked.size
+        module.search("follow tidepool radio", 25)
+        assertTrue(module.items.isEmpty())
+        assertTrue(host.asked.size > before)
+        // the radio button on the row plays the show
+        assertEquals(3, module.recommendations(seedArtists = listOf(again.artists[1].id), limit = 3).size)
+    }
+
+    @Test
+    fun theSearchPageOpensOnYourShowsAndLists() = runBlocking {
+        val saved = HashMap<String, String>()
+        val (module, _) = module(FakeHost.withDirectory(saved))
+        // someone new: only what's popular, and the genres
+        assertEquals(listOf("Popular now"), module.categories().filter { it.subtitle == "Listen now" }.map { it.title })
+        assertTrue(module.categories().none { it.subtitle == "Your shows" })
+        module.addLink("1500000001")
+        val tiles = module.categories()
+        assertEquals(listOf("Listen now", "Your shows", "Podcast genres"), tiles.map { it.subtitle }.distinct())
+        assertEquals(listOf("New episodes", "Popular now"), tiles.filter { it.subtitle == "Listen now" }.map { it.title })
+        val show = tiles.single { it.subtitle == "Your shows" }
+        assertEquals("Tidepool Radio", show.title)
+        assertNotNull(show.artworkUrl)
+        // a show's tile searches its name: its page, with every episode, after a restart too
+        val (again, _) = module(FakeHost.withDirectory(saved))
+        val page = again.search(show.query!!, 25)
+        assertEquals("Tidepool Radio", page.artists.first().name)
+        assertTrue(page.tracks.take(4).all { it.artist.startsWith("Tidepool Radio") })
+        // a list's tile searches its name: the list
+        val new = again.search("New episodes", 25)
+        assertEquals("Kelp Forests at Night", new.tracks.first().title)
+        assertEquals(listOf("Tidepool Radio"), new.albums.map { it.name })
+        assertTrue(again.search("Neue Folgen", 25).tracks.isNotEmpty())
+        val popular = again.search("Popular now", 25)
+        assertEquals(3, popular.albums.size)
+        assertTrue(popular.tracks.isNotEmpty())
+        // once something was played there's a tile for that too
+        val episode = new.tracks.first()
+        again.resolve(TrackQuery(episode.title, mochyArtists(episode.artist), null, episode.durationMs), emptyMap())
+        assertEquals(listOf("New episodes", "Recently played", "Popular now"), again.categories().filter { it.subtitle == "Listen now" }.map { it.title })
+        assertEquals(listOf(episode.title), again.search("Recently played", 25).tracks.map { it.title })
+    }
+
+    @Test
+    fun noRowOfASearchSharesItsIdWithAnother() = runBlocking {
+        val (module, _) = module()
+        for (query in listOf("tidepool", "tidepool radio", "Comedy", "Popular now", "Tidepool Radio Harbor Audio")) {
+            val found = module.search(query, 25)
+            assertEquals(query, found.tracks.size, found.tracks.map { it.id }.distinct().size)
+            assertEquals(query, found.albums.size, found.albums.map { it.id }.distinct().size)
+            assertEquals(query, found.artists.size, found.artists.map { it.id }.distinct().size)
+        }
     }
 
     @Test

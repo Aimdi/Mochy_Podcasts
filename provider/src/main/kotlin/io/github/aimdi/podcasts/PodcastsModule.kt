@@ -1079,8 +1079,10 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Me
                 artists = listOf(showArtist(show)),
             ).also { saveNames() }
         }
-        genreNamed(text)?.let { genre -> return@io genrePage(genre, limit) }
-        if (limit <= TypingLimit) return@io whileTyping(text)
+        commandIn(text)?.let { (follow, name) -> return@io followFromSearch(follow, name, limit).distinct() }
+        listNamed(text)?.let { list -> return@io listPage(list, limit).distinct() }
+        genreNamed(text)?.let { genre -> return@io genrePage(genre, limit).distinct() }
+        if (limit <= TypingLimit) return@io whileTyping(text).distinct()
         val began = now()
         coroutineScope {
             // the same question the catalog's search asks, so the answers are shared
@@ -1119,9 +1121,92 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Me
             IntegrationSearchResult(
                 tracks = tracks.map { (show, episode) -> trackOf(episode, show) },
                 albums = (listOfNotNull(named) + foundShows).distinctBy { it.key }.map(::showAlbum),
-                artists = listOfNotNull(named?.let(::showArtist)),
-            ).also { saveNames() }
+                artists = named?.let { listOf(showArtist(it), followRow(it)) }.orEmpty(),
+            ).distinct().also { saveNames() }
         }
+    }
+
+    /** Mochy keys every row of a search by its id and stops at a second row with the same one: each id comes once */
+    private fun IntegrationSearchResult.distinct(): IntegrationSearchResult = copy(
+        tracks = tracks.distinctBy { it.id ?: (it.title + it.artist) },
+        albums = albums.distinctBy { it.id },
+        artists = artists.distinctBy { it.id },
+        playlists = playlists.distinctBy { it.id },
+    )
+
+    // ---- following from search ----
+
+    /**
+     * The row under a show's episodes that follows it, or lets go of it. Mochy lists it with the artists, and a tap on
+     * an artist searches its name: so the row's name is the command, and [search] carries it out when it comes back.
+     * The mark in front keeps it apart from anything typed ("follow the money" is a search like any other).
+     */
+    private fun followRow(show: Show): IntegrationArtist {
+        val followed = subscriptions.any { it.key == show.key }
+        return IntegrationArtist(
+            id = FollowRow + show.key,
+            name = if (followed) "$UnfollowMark ${words.unfollow} ${show.title}" else "$FollowMark ${words.follow} ${show.title}",
+            genres = listOf(if (followed) words.tapToUnfollow else words.tapToFollow),
+            artworkUrl = show.image,
+            shareUrl = show.link ?: show.feedUrl,
+        )
+    }
+
+    /** whether to follow (or unfollow), and the show's name, when [text] is one of [followRow]'s names */
+    private fun commandIn(text: String): Pair<Boolean, String>? {
+        val follow = when {
+            text.startsWith(FollowMark) -> true
+            text.startsWith(UnfollowMark) -> false
+            else -> return null
+        }
+        // the word after the mark, in whichever language the row was written
+        val name = text.drop(1).trim().substringAfter(' ', "").trim()
+        return if (name.isEmpty()) null else follow to name
+    }
+
+    private suspend fun followFromSearch(follow: Boolean, name: String, limit: Int): IntegrationSearchResult {
+        val typed = Text.nameKey(name)
+        val show = names[typed]?.let { key ->
+            shows.get(key) ?: subscriptions.firstOrNull { it.key == key } ?: runCatching { loadFeed(key) }.getOrNull()?.show
+        } ?: subscriptions.firstOrNull { Text.nameKey(it.title) == typed }
+            ?: runCatching { searchShows(name, FullSearchShows) }.getOrDefault(emptyList()).firstOrNull { Text.nameKey(it.title) == typed }
+            ?: return IntegrationSearchResult()
+        // mochy also runs a small search for every letter typed and for pictures: only a search that was sent acts
+        if (limit > TypingLimit) {
+            if (follow) follow(listOf(show)) else removeItem(show.key)
+        }
+        val episodes = if (limit > TypingLimit) showPage(show) else emptyList()
+        return IntegrationSearchResult(
+            tracks = episodes.map { (from, episode) -> trackOf(episode, from) },
+            albums = listOf(showAlbum(show)),
+            artists = listOf(followRow(show)),
+        ).also { saveNames() }
+    }
+
+    // ---- the lists: new episodes, recently played, popular now ----
+
+    /** the list a tile of the search page's grid opens, by the name it searches */
+    private fun listNamed(text: String): String? {
+        val typed = Text.nameKey(text)
+        return ListNames.entries.firstOrNull { (_, names) -> names.any { Text.nameKey(it) == typed } }?.key
+    }
+
+    private suspend fun listPage(list: String, limit: Int): IntegrationSearchResult {
+        val yours = homeShows()
+        // a tile's picture: no feeds are read for it
+        if (limit <= TypingLimit) {
+            val covers = when (list) {
+                PopularPlaylist -> charts.get("$country|0").orEmpty()
+                else -> yours.map { shows.get(it.key) ?: it }
+            }
+            return IntegrationSearchResult(albums = covers.take(limit).map(::showAlbum))
+        }
+        val tracks = playlistTracks(IntegrationPlaylist(id = list, name = list))
+        val from = when (list) {
+            PopularPlaylist -> runCatching { topShows(null) }.getOrDefault(emptyList()).take(PopularShows)
+            else -> yours.map { shows.get(it.key) ?: it }
+        }
+        return IntegrationSearchResult(tracks = tracks, albums = from.filter { it.title != Unnamed }.map(::showAlbum)).also { saveNames() }
     }
 
     /**
@@ -1170,15 +1255,43 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Me
      * Podcast genres for the grid on Mochy's search page, which shows the genres of the service search opens on. So
      * they're there with Podcasts first in search: a tile searches the genre's name, which gives its chart.
      */
-    override suspend fun categories(): List<IntegrationCategory> = AppleDirectory.Genres.map { genre ->
-        IntegrationCategory(
-            id = Ids.GenrePrefix + genre.id,
-            title = words.genre(genre),
-            subtitle = words.genres,
-            colorHex = genre.color,
-            artworkUrl = charts.get("$country|${genre.id}")?.firstNotNullOfOrNull { it.image },
-            query = words.genre(genre),
-        )
+    override suspend fun categories(): List<IntegrationCategory> {
+        val lists = playlists(10).map { list ->
+            IntegrationCategory(
+                id = list.id,
+                title = list.name,
+                subtitle = words.listenNow,
+                colorHex = ListColors[list.id],
+                artworkUrl = list.artworkUrl,
+                query = list.name,
+            )
+        }
+        // your shows as a grid of covers, the way a podcast app opens: a tile searches the show's name, which is its page
+        val followed = subscriptions.map { shows.get(it.key) ?: it }
+        val listened = played.recent(MaxPlayedLooked).distinctBy { it.showKey }
+            .filter { play -> followed.none { it.key == play.showKey } }.map(::showOfPlay)
+        val yours = (followed + listened).filter { it.title != Unnamed }.distinctBy { Text.nameKey(it.title) }.take(ShowTiles).map { show ->
+            rememberName(show)
+            IntegrationCategory(
+                id = Ids.ShowPrefix + show.key,
+                title = show.title,
+                subtitle = words.yourShows,
+                colorHex = ShowTileColor,
+                artworkUrl = show.image,
+                query = show.title,
+            )
+        }
+        val genres = AppleDirectory.Genres.map { genre ->
+            IntegrationCategory(
+                id = Ids.GenrePrefix + genre.id,
+                title = words.genre(genre),
+                subtitle = words.genres,
+                colorHex = genre.color,
+                artworkUrl = charts.get("$country|${genre.id}")?.firstNotNullOfOrNull { it.image },
+                query = words.genre(genre),
+            )
+        }
+        return (lists + yours + genres).also { saveNames() }
     }
 
     /**
@@ -1349,7 +1462,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Me
             return@io latest(homeShows().take(MaxFollowedOnHome), 1, NewEpisodeDays, limit)
                 .map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
         }
-        val fromShows = seedArtists.flatMap { key -> runCatching { newestOf(showFor(key), limit) }.getOrDefault(emptyList()) }
+        val fromShows = seedArtists.flatMap { key -> runCatching { newestOf(showFor(key.removePrefix(FollowRow)), limit) }.getOrDefault(emptyList()) }
         // up next names its seed by the end of the link matchTrackLink gave, so that's looked up as well as an episode's id
         val seeds = seedTracks.map { linkSeeds[it] ?: it }
         val fromEpisodes = seeds.flatMap { id -> runCatching { upNext(id)?.after }.getOrNull().orEmpty() }
@@ -1675,7 +1788,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Me
          * the pack came after. Under a new id Mochy meets it as new and places it everywhere it fits.
          */
         const val Id = "aimdi.mochypodcasts"
-        const val Version = "1.8.0"
+        const val Version = "1.9.0"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1685,6 +1798,18 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Me
         private const val FieldOrder = "order"
         private const val FieldDays = "days"
         private const val DaySeparator = " · "
+        private const val FollowRow = "follow:"
+        private const val FollowMark = "＋"
+        private const val UnfollowMark = "✕"
+        private const val ShowTiles = 40
+        private const val ShowTileColor = 0xFF7C5CFFL
+        private val ListColors = mapOf(NewEpisodesPlaylist to 0xFF1DB954L, PlayedPlaylist to 0xFF3B82F6L, PopularPlaylist to 0xFFE5484DL)
+        // the lists by every name a tile may have searched them by, whichever language the app was in then
+        private val ListNames = mapOf(
+            NewEpisodesPlaylist to listOf("New episodes", "Neue Folgen"),
+            PlayedPlaylist to listOf("Recently played", "Zuletzt gehört"),
+            PopularPlaylist to listOf("Popular now", "Gerade beliebt"),
+        )
         private const val AboutChars = 5000
 
 

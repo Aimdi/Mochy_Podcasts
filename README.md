@@ -37,16 +37,22 @@ Type a show or a topic and press search. Above the result kinds (Songs, Videos, 
 
 - Episodes are under the songs heading, shows under the albums heading. Under each show it says **✓ Following**, or its topic.
 - Type a show's **exact name** and you get the show on the big card and its **whole episode list** under **Music** (Mochy's word for songs).
+- On a show's page, below the first episodes, there's a row **＋ Follow <show>**. Tap it and the show is followed (if Mochy jumps to YouTube Music, tap **Podcasts** once more and it's done). The row then reads **✕ Unfollow <show>**.
 - Type a **topic** such as `Comedy`, `News` or `True Crime` and you get that topic's top shows and their newest episodes.
+- Type `New episodes`, `Recently played` or `Popular now` for those lists.
 - Tapping a show runs a new search for it, and Mochy opens every new search on its first search source. So tap **Podcasts** once more, or use **podcast mode** below.
 
-### Podcast mode (optional)
+### Podcast mode: the Search tab becomes your podcast app (recommended)
 
-If you mostly listen to podcasts, open **Settings → App Manager → Search** and drag **Podcasts** above YouTube Music. Then:
+Open **Settings → App Manager → Search** and drag **Podcasts** above YouTube Music. Mochy's **Search** tab then opens like a podcast app:
 
-- tapping a show in the results opens its episodes straight away,
-- the empty Search page shows a grid of podcast topics (Comedy, News, True Crime, ...), each opening that topic's top shows,
-- music is still one tap away on the **YouTube Music** chip.
+- **Listen now:** tiles for **New episodes** (of your shows), **Recently played** and **Popular now**.
+- **Your shows:** a grid of the covers of the shows you follow or listen to. Tap one for its page: the show on top, its episodes, and the row to follow or unfollow it.
+- **Podcast genres:** Comedy, News, True Crime, ... each opening that topic's top shows and their newest episodes.
+- Tapping any show in search results opens its episodes straight away.
+- Music is still one tap away: search, then tap the **YouTube Music** chip.
+
+The grid is loaded when Mochy starts, so a show you just followed appears in it after Mochy was closed and opened again.
 
 ### Home
 
@@ -69,7 +75,9 @@ Under each episode's title it says its show and the day it came out (turn the da
 
 ## Following a show
 
-In Settings → Modules → Podcasts → Module settings → **Shows you follow**, type into the add box:
+The quick way: search for the show, tap **Podcasts**, and tap **＋ Follow <show>** under its episodes (see Search above).
+
+Or in Settings → Modules → Podcasts → Module settings → **Shows you follow**, type into the add box:
 
 - the show's **name**, and the best match is followed,
 - its **Apple Podcasts link**,

@@ -20,6 +20,11 @@ internal class Words private constructor(val locale: Locale, private val german:
     val offline get() = if (german) "Mochy ist offline, die Podcast-Suche braucht Internet" else "Mochy is offline, podcast search needs the internet"
     val tooManyQuestions get() = if (german) "zu viele Anfragen, in einer Minute erneut versuchen" else "too many requests, try again in a minute"
 
+    val listenNow get() = if (german) "Jetzt hören" else "Listen now"
+    val follow get() = if (german) "Abonnieren" else "Follow"
+    val unfollow get() = if (german) "Abbestellen" else "Unfollow"
+    val tapToFollow get() = if (german) "Tippen zum Abonnieren · neue Folgen auf der Startseite" else "Tap to follow · new episodes on Home"
+    val tapToUnfollow get() = if (german) "✓ Abonniert · tippen zum Abbestellen" else "✓ Following · tap to unfollow"
     val following get() = if (german) "✓ Abonniert" else "✓ Following"
     val playedLately get() = if (german) "Zuletzt gehört" else "Played lately"
     val popular get() = if (german) "Beliebt" else "Popular"

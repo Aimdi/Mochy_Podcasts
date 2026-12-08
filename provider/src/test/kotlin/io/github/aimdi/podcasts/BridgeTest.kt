@@ -91,7 +91,7 @@ class BridgeTest {
     fun theServiceCrossesTheBridge() = runBlocking {
         val module = open()
         val found = module.search("tidepool radio", 20)
-        assertEquals("Tidepool Radio", found.artists.single().name)
+        assertEquals("Tidepool Radio", found.artists.first().name)
         assertEquals("Kelp Forests at Night", found.tracks.first().title)
         assertEquals("Top shows", module.personalizedShelves().first().title)
         assertEquals(4, module.albumTracks(found.albums.first()).size)
