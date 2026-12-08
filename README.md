@@ -31,9 +31,21 @@ Mochy adds the pack to these places by itself. To check or reorder them, open **
 
 ## Install
 
-1. Get `mochy-podcasts-<version>.mochypck` from this repository's [Releases](https://github.com/aimdi/mochy_podcasts/releases) page (or build it yourself, see below).
-2. In Mochy open **Settings → Modules → Module packs** and add the file. You can also paste this repository's link there.
-3. Turn the pack on. Leave your music pack on top to use podcasts next to your music, or drag Podcasts to the top to make it the whole catalog (see above).
+1. Get the newest `mochy-podcasts-<version>.mochypck` from this repository's [Releases](https://github.com/aimdi/mochy_podcasts/releases/latest) page (or build it yourself, see below). Or skip the download: paste `https://github.com/aimdi/mochy_podcasts` in step 2 and Mochy fetches the newest release itself and tells you when there's an update.
+2. In Mochy open **Settings → Modules → Module packs** and add the file (or paste the link).
+3. Mochy shows what the pack is and that it is a community pack (it runs in Mochy's sandbox, away from your account and files). Tap add.
+4. Leave your music pack on top to use podcasts next to your music, or drag Podcasts to the top to make it the whole catalog (see above).
+
+### Can't find it after installing?
+
+Go through these in order; each one is a place you should now see Podcasts:
+
+1. **Settings → Modules:** "Podcasts" is in the list and switched on. If it isn't there at all, the add didn't go through: Mochy needs Android 8 or newer for community packs, and Mochy 10.0 or newer for this pack. Add the file again and read the message Mochy shows.
+2. **Search:** type a show, for example `daily`, and press search. Above the usual row of result kinds (Songs, Videos, Albums, ...) there is now a second row with **YouTube Music** and **Podcasts**: tap **Podcasts**. That row only appears when Mochy has more than one search source, so if you see just one row, open **Settings → App Manager → Search** and check that Podcasts is in the stack and not paused.
+3. **Home:** scroll down below your music. The **popular shows** row shows up right away; the **new episodes** row needs at least one followed show (see the next section).
+4. **Settings → Modules → Podcasts:** the module's own page, with your shows and **Module settings**.
+
+Still nothing? Open an issue here with your Mochy version (Settings → About) and a screenshot of Settings → Modules.
 
 ## Following a show
 

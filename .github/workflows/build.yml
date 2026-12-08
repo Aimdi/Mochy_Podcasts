@@ -2,7 +2,8 @@ name: Build pack
 
 on:
   push:
-    branches: [main]
+    # every branch, so the pack is built whichever branch is the repository's default
+    branches: ["**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
