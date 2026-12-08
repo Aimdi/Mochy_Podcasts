@@ -427,13 +427,14 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     override suspend fun home(continuation: String?, params: String?): HomePage = io {
         if (continuation != null) return@io HomePage()
         val followed = subscriptions
+        val listenedTo = homeShows()
         coroutineScope {
-            val latest = async(Dispatchers.IO) { latestFromFollowed(followed) }
+            val latest = async(Dispatchers.IO) { latestFromFollowed(listenedTo) }
             val overall = async(Dispatchers.IO) { topShows(null) }
-            val byGenre = homeGenres(followed).map { genre -> async(Dispatchers.IO) { genre to topShows(genre.id) } }
+            val byGenre = homeGenres(listenedTo).map { genre -> async(Dispatchers.IO) { genre to topShows(genre.id) } }
             val sections = ArrayList<HomePage.Section>()
             latest.await().takeIf { it.isNotEmpty() }?.let { songs ->
-                sections += HomePage.Section(title = words.newEpisodes, label = words.fromYourShows, thumbnail = songs.first().thumbnail, items = songs)
+                sections += HomePage.Section(title = words.newEpisodes, label = words.fromShows(followed.isNotEmpty()), thumbnail = songs.first().thumbnail, items = songs)
             }
             if (followed.isNotEmpty()) {
                 // mochy's own look keeps this one behind the big card at the top of home, its other looks show it as a row
@@ -462,7 +463,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      */
     override suspend fun playlist(playlistId: String): PlaylistPage? = io {
         if (playlistId != NewEpisodesPlaylist) return@io null
-        val songs = latestFromFollowed(subscriptions, perShow = PerShowInPlaylist, days = PlaylistDays, limit = PlaylistSize)
+        val songs = latestFromFollowed(homeShows(), perShow = PerShowInPlaylist, days = PlaylistDays, limit = PlaylistSize)
         PlaylistPage(playlist = newEpisodesPlaylist(songs.firstOrNull()?.thumbnail, songs.size), songs = songs)
     }
 
@@ -835,6 +836,14 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     private fun showFor(key: String): Show =
         shows.get(key) ?: feeds.get(key)?.show ?: subscriptions.firstOrNull { it.key == key } ?: Show(key, "Podcast")
 
+    /**
+     * The shows Home's new episodes come from: the ones you follow, or, until you follow any, the ones you've been
+     * listening to. So Home has your shows on it without a trip to the settings first.
+     */
+    private fun homeShows(): List<Show> = subscriptions.ifEmpty {
+        played.recent(MaxPlayedLooked).map { it.showKey }.distinct().take(ListenedOnHome).map(::showFor)
+    }
+
     // ---- feeds ----
 
     private fun loadFeed(key: String): Feed? {
@@ -1105,7 +1114,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      * genre you follow most or the overall chart. Mochy shows a row only once it has at least four episodes for it.
      */
     override suspend fun personalizedShelves(): List<IntegrationShelf> = io {
-        val followed = subscriptions
+        val followed = homeShows()
         val shelves = ArrayList<IntegrationShelf>()
         if (followed.isNotEmpty()) {
             shelves += IntegrationShelf(
@@ -1132,13 +1141,13 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      * Playlists holds what's new in the shows you follow, Albums the shows themselves: tap one for its episodes.
      */
     override suspend fun playlists(limit: Int): List<IntegrationPlaylist> {
-        val followed = subscriptions
+        val followed = homeShows()
         if (followed.isEmpty()) return emptyList()
         return listOf(
             IntegrationPlaylist(
                 id = NewEpisodesPlaylist,
                 name = words.newEpisodes,
-                description = words.fromYourShows,
+                description = words.fromShows(subscriptions.isNotEmpty()),
                 ownerName = info.name,
                 artworkUrl = followed.firstNotNullOfOrNull { (shows.get(it.key) ?: it).image },
             ),
@@ -1151,7 +1160,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     override suspend fun playlistTracks(playlist: IntegrationPlaylist): List<IntegrationTrack> = io {
         if (playlist.id != NewEpisodesPlaylist) return@io emptyList()
         // with only a show or two followed, each may give more than three, or the row would be too short to show
-        val followed = subscriptions
+        val followed = homeShows()
         val perShow = maxOf(PerShowOnHome, NewEpisodesOnHome / 2 / followed.size.coerceAtLeast(1))
         latest(followed, perShow, NewEpisodeDays, NewEpisodesOnHome).map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
     }
@@ -1183,7 +1192,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     override suspend fun recommendations(seedTracks: List<String>, seedArtists: List<String>, limit: Int): List<IntegrationTrack> = io {
         // nothing to start from (Home's daily picks for someone new): the newest episode of each show followed
         if (seedTracks.isEmpty() && seedArtists.isEmpty()) {
-            return@io latest(subscriptions.take(MaxFollowedOnHome), 1, NewEpisodeDays, limit)
+            return@io latest(homeShows().take(MaxFollowedOnHome), 1, NewEpisodeDays, limit)
                 .map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
         }
         val fromShows = seedArtists.flatMap { key -> runCatching { newestOf(showFor(key), limit) }.getOrDefault(emptyList()) }
@@ -1483,7 +1492,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.5.6"
+        const val Version = "1.5.7"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1534,6 +1543,8 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val ServiceShowEpisodes = 50
         private const val HomeShows = 4
         private const val LeadingShows = 3
+        private const val ListenedOnHome = 5
+        private const val MaxPlayedLooked = 50
         private const val TopLeaderEpisodes = 3
         private const val FeedWaitMs = 4_000L
         // mochy's suggestions ask for 8, its search page for 25 and its genre pages for 6

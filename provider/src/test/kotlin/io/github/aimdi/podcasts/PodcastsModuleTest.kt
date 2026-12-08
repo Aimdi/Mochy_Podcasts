@@ -940,6 +940,27 @@ class PodcastsModuleTest {
     }
 
     @Test
+    fun aShowYouListenToGetsItsNewEpisodesOnHomeWithoutFollowingIt() = runBlocking {
+        val saved = HashMap<String, String>()
+        val (module, _) = module(FakeHost.withDirectory(saved))
+        val episode = module.search("tidepool radio", 25).tracks.first()
+        assertTrue(module.resolve(TrackQuery(episode.title, listOf(episode.artist), episode.album, episode.durationMs), emptyMap()) is ResolveResult.Found)
+
+        // after a restart, with nothing followed, Home's first row is what's new in the show you listened to
+        val (again, _) = module(FakeHost.withDirectory(saved))
+        val shelves = again.personalizedShelves()
+        assertEquals("New episodes", shelves.first().title)
+        assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), again.playlistTracks(shelves.first().playlists.single()).map { it.title })
+        assertEquals("From shows you listen to", again.playlists(200).single().description)
+        // it isn't followed by that: the service page's shows are still only the ones you chose
+        assertTrue(again.savedAlbums(200).isEmpty())
+        assertEquals(listOf("Kelp Forests at Night"), again.recommendations(emptyList(), emptyList(), 12).map { it.title })
+
+        again.addLink("1500000001")
+        assertEquals("From shows you follow", again.playlists(200).single().description)
+    }
+
+    @Test
     fun theServicePageListsYourShowsAndWhatIsNew() = runBlocking {
         val (module, _) = module()
         assertTrue(module.playlists(200).isEmpty())
