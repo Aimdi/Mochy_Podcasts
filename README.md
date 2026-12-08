@@ -8,11 +8,12 @@ Search for shows, browse the charts, follow the ones you like and play their epi
 
 **Next to your music (Mochy 10.1 and newer, recommended).** Keep YouTube Music (or whichever music pack you use) on top. Podcasts joins as an extra source:
 
-- **Search:** type something, then tap the **Podcasts** chip above the results. Episodes show up under the songs heading and shows under the albums heading. A show you typed the exact name of gets the big card on top: tap it to play its newest episodes. Tap a show in the list to see its episodes.
+- **Search:** type something, then tap the **Podcasts** chip above the results. Episodes show up under the songs heading, starting with the newest episode of the shows whose name you typed, and shows under the albums heading. A show you typed the exact name of gets the big card on top: tap it to play its newest episodes. Tap a show in the list to see its episodes.
 - **Home:** under your normal Home feed, Podcasts adds a row of **new episodes from the shows you follow** and a row of **popular shows**.
 - **Playing:** episodes play straight from the show's own feed. If the same episode is also on YouTube Music, Mochy may play that copy instead.
 - **Your podcasts:** tap Podcasts in Mochy's module list to open its page. The **Albums** tab lists the shows you follow (tap one for its episodes), and **Playlists** has the newest episodes of all of them. **Module settings** on that page is where you follow shows and change the settings. Don't use the import buttons there: they try to turn episodes into YouTube Music songs.
-- **Sharing:** in **Settings → App Manager → Share**, move Podcasts above YouTube Music. Sharing an episode then copies the episode's own link instead of a YouTube one that leads nowhere. Music still gets its YouTube Music link.
+- **Up next:** when an episode ends, the next one plays: the ones that came out after it, then the newest of your other shows. Mochy adds Podcasts under **Up next** in App Manager by itself, below YouTube Music. YouTube has nothing to say about an episode, so Podcasts gets its turn.
+- **Sharing:** in **Settings → App Manager → Share links**, move Podcasts above YouTube Music. Sharing an episode then copies the episode's own link instead of a YouTube one that leads nowhere. Music still gets its YouTube Music link.
 
 Mochy adds the pack to these places by itself. To check or reorder them, open **Settings → App Manager**: Podcasts should be listed under **Search** and **Home & algorithm** (below your music), and under **Stream** it should sit **above YouTube Music**. It is placed there when you install it. If you moved it below YouTube Music, episodes that aren't on YouTube won't play.
 
@@ -76,7 +77,7 @@ Mochy is a music player, and a pack can only fill in what Mochy asks for. These 
 
 - **No resume.** Mochy does not remember where you stopped in an episode, except for the one that was playing when you closed the app. It has no "played" mark either.
 - **Music wording.** A show page says "songs" and "Album", and a publisher's page says "Albums".
-- **Sharing** an episode from Mochy's menus copies a YouTube Music link that leads nowhere, unless Podcasts is above YouTube Music under **App Manager → Share** (Mochy 10.1). Sharing a show always gives Mochy's own YouTube link.
+- **Sharing** an episode from Mochy's menus copies a YouTube Music link that leads nowhere, unless Podcasts is above YouTube Music under **App Manager → Share links** (Mochy 10.1). Sharing a show always gives Mochy's own YouTube link.
 - **As the whole catalog, podcasts replace your music** (see "Two ways to use it"). Mochy cannot show two catalogs side by side; next to your music the pack works as a search chip and Home shelves instead.
 - **Next to your music** Mochy shows a service's results with its own music headings, has no show page for them, and first tries to find each episode on YouTube Music. A podcast that is also on YouTube may play from there.
 - **Other audio sources go first.** If you have source packs ordered above the catalog in Mochy's source list, they are asked for every episode before this pack is, and one of them may play a song with a similar title instead. Keep the catalog first in that list while listening to podcasts.
@@ -84,7 +85,7 @@ Mochy is a music player, and a pack can only fill in what Mochy asks for. These 
 
 And some that come from the pack or from podcasts themselves:
 
-- **Tested without a phone.** The pack is covered by 72 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. How it behaves in the app was worked out by reading Mochy's source code, not by running it, and the tests use hand-written sample answers in Apple's format rather than the live service. Please open an issue if something misbehaves.
+- **Tested without a phone.** The pack is covered by 74 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. How it behaves in the app was worked out by reading Mochy's source code, not by running it, and the tests use hand-written sample answers in Apple's format rather than the live service. Please open an issue if something misbehaves.
 - Mochy caps a single download at 10 MB. For shows with an enormous feed the pack loads the first 8 MB, and if that fails it falls back to the latest 200 episodes from Apple.
 - Mochy's player does not open plain `http` links or follow a redirect from `https` to `http`. The pack asks for every feed and episode over `https`, which nearly all podcast hosts support; the rare one that does not will not play.
 - Video-only episodes are skipped.

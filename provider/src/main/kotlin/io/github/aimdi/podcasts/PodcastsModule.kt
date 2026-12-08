@@ -97,9 +97,11 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      * What makes Podcasts usable next to YouTube Music: Mochy only ever uses one catalog, but every service with
      * Search becomes a chip in search, and every one with MadeForYou adds its shelves under Home. LinkCopy lets
      * sharing an episode give the episode's own link instead of a YouTube one, once Podcasts is above the catalog under Share.
+     * Recommendations puts it in the queue's list after the catalog: when an episode ends, YouTube has no radio for it,
+     * and Mochy asks Podcasts what comes next instead.
      */
     override val integrationCapabilities: Set<IntegrationCapability> =
-        setOf(IntegrationCapability.Search, IntegrationCapability.MadeForYou, IntegrationCapability.LinkCopy)
+        setOf(IntegrationCapability.Search, IntegrationCapability.MadeForYou, IntegrationCapability.LinkCopy, IntegrationCapability.Recommendations)
 
     /** the clock, so a test can make an hour pass */
     internal var now: () -> Long = System::currentTimeMillis
@@ -1009,18 +1011,32 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
             ).also { saveNames() }
         }
         val began = now()
-        val (foundShows, foundEpisodes) = coroutineScope {
+        val (searched, foundEpisodes) = coroutineScope {
             val a = async(Dispatchers.IO) { searchShows(text, FullSearchShows) }
             // the same question the catalog's search asks, so the answers are shared
             val b = async(Dispatchers.IO) { searchEpisodes(text, 25) }
             a.await() to b.await()
         }
+        val typed = Text.nameKey(text)
+        fun isNamed(show: Show) = Text.nameKey(show.title) == typed || Text.nameKey(show.title + show.author) == typed
+        // tapping a show in the list searches its name and publisher, which the directory doesn't always know as one
+        // phrase: a show followed or seen lately is recognised by it all the same
+        val known = if (searched.any(::isNamed)) null else (subscriptions + shows.values()).firstOrNull(::isNamed)
+        val foundShows = listOfNotNull(known) + searched
         if (foundShows.isEmpty() && foundEpisodes.isEmpty()) {
             return@io IntegrationSearchResult(albums = listOfNotNull(whyNothing(began)?.let { IntegrationAlbum(id = it.browseId, name = it.title, artist = it.artists?.firstOrNull()?.name.orEmpty()) }))
         }
-        val typed = Text.nameKey(text)
-        val named = foundShows.firstOrNull { Text.nameKey(it.title) == typed || Text.nameKey(it.title + it.author) == typed }
-        val own = named?.let { runCatching { newestOf(it, ShowEpisodesInSearch) }.getOrNull() }.orEmpty()
+        val named = foundShows.firstOrNull(::isNamed)
+        val own = if (named != null) {
+            runCatching { newestOf(named, ShowEpisodesInSearch) }.getOrNull().orEmpty()
+        } else {
+            // no show called exactly that: the newest episode of each of the few shows whose name has the words in it
+            // comes first, so "handelsblatt" starts with today's briefing rather than an old episode that mentions it
+            val leaders = foundShows.filter { typed.isNotEmpty() && typed in Text.nameKey(it.title) }.take(LeadingShows)
+            coroutineScope {
+                leaders.map { show -> async(Dispatchers.IO) { runCatching { newestOf(show, 1) }.getOrNull().orEmpty() } }.awaitAll().flatten()
+            }
+        }
         val tracks = (own + foundEpisodes).distinctBy { it.second.id }.take(maxOf(limit, own.size))
         IntegrationSearchResult(
             tracks = tracks.map { (show, episode) -> trackOf(episode, show) },
@@ -1095,8 +1111,10 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      */
     override suspend fun recommendations(seedTracks: List<String>, seedArtists: List<String>, limit: Int): List<IntegrationTrack> = io {
         val fromShows = seedArtists.flatMap { key -> runCatching { newestOf(showFor(key), limit) }.getOrDefault(emptyList()) }
-        val fromEpisodes = seedTracks.flatMap { id -> runCatching { upNext(id)?.after }.getOrNull().orEmpty() }
-        (fromShows + fromEpisodes).distinctBy { it.second.id }.filter { it.second.id !in seedTracks }.take(limit)
+        // up next names its seed by the end of the link matchTrackLink gave, so that's looked up as well as an episode's id
+        val seeds = seedTracks.map { linkSeeds[it] ?: it }
+        val fromEpisodes = seeds.flatMap { id -> runCatching { upNext(id)?.after }.getOrNull().orEmpty() }
+        (fromShows + fromEpisodes).distinctBy { it.second.id }.filter { it.second.id !in seeds }.take(limit)
             .map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
     }
 
@@ -1114,8 +1132,17 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         val track = TrackQuery(title, artists, album = album, durationMs = durationMs)
         val key = showNamedIn(track) ?: return@io null
         val (episode, show) = runCatching { findByTitle(key, track) }.getOrNull() ?: return@io null
-        episode.link ?: show.link ?: Text.https(episode.audioUrl)
+        val link = episode.link ?: show.link ?: Text.https(episode.audioUrl)
+        idInLink(link)?.let { linkSeeds[it] = episode.id }
+        link
     }
+
+    // what Mochy reads as a track's id in a link: apple's ?i=, else the link's last part. kept to find the episode again
+    private val linkSeeds = ConcurrentHashMap<String, String>()
+
+    private fun idInLink(url: String): String? =
+        Regex("[?&]i=([^&#]+)").find(url)?.groupValues?.get(1)
+            ?: url.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
 
     private fun newestOf(show: Show, count: Int): List<Pair<Show, Episode>> {
         val feed = loadFeed(show.key) ?: return emptyList()
@@ -1345,7 +1372,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.4.3"
+        const val Version = "1.5.0"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1392,6 +1419,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val ShowEpisodesInSearch = 10
         private const val ServiceShowEpisodes = 50
         private const val HomeShows = 4
+        private const val LeadingShows = 3
         private const val FullRow = 4
         private const val UpNextSize = 25
         private const val RememberedPerFeed = 60

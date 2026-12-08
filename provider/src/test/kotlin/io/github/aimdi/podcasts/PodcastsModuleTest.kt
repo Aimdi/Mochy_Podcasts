@@ -669,6 +669,9 @@ class PodcastsModuleTest {
         assertEquals(3_723_000L, episode.durationMs)
         // no show is called just "tidepool", so there's no big card on top
         assertTrue(found.artists.isEmpty())
+        // the shows named with the word lead with their newest episode, then come the episodes search found
+        assertEquals("Kelp Forests at Night", found.tracks.first().title)
+        assertTrue(found.tracks.size > 1)
         assertTrue(module.search("  ", 20).tracks.isEmpty())
     }
 
@@ -682,6 +685,19 @@ class PodcastsModuleTest {
         assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates", "Low Tide"), found.tracks.take(4).map { it.title })
         // tapping a show in the list searches its name and publisher: that lands on the show too
         assertEquals("Tidepool Radio", module.search("Tidepool Radio Harbor Audio", 20).artists.single().name)
+    }
+
+    @Test
+    fun tappingAShowFindsItEvenWhenTheDirectoryDoesNot() = runBlocking {
+        val (module, host) = module()
+        module.search("tidepool", 20)
+        // the directory has nothing for the show's name and publisher as one phrase
+        host.routes.add(0, { r: com.mochyy.mochymusic.module.HttpRequest -> "Harbor" in r.url } to { _: com.mochyy.mochymusic.module.HttpRequest ->
+            HttpResponse(200, """{"resultCount":0,"results":[]}""".toByteArray())
+        })
+        val found = module.search("Tidepool Radio Harbor Audio", 20)
+        assertEquals("Tidepool Radio", found.artists.single().name)
+        assertEquals("Kelp Forests at Night", found.tracks.first().title)
     }
 
     @Test
@@ -753,6 +769,19 @@ class PodcastsModuleTest {
         val before = host.asked.size
         assertNull(module.matchTrackLink("Espresso", listOf("Sabrina Carpenter"), "Short n' Sweet", 175_000L, null))
         assertEquals(before, host.asked.size)
+    }
+
+    @Test
+    fun whenAnEpisodeEndsUpNextIsWhatCameOutAfterIt() = runBlocking {
+        val (module, _) = module()
+        module.search("tidepool radio", 20)
+        // what mochy does: a link for the song that just played, its last part as the seed, then recommendations
+        val link = module.matchTrackLink("Low Tide", listOf("Tidepool Radio"), "Tidepool Radio", null, null)!!
+        val seed = link.substringBefore('?').trimEnd('/').substringAfterLast('/')
+        val next = module.recommendations(seedTracks = listOf(seed), limit = 20)
+        assertEquals(listOf("Barnacles & Other Roommates", "The Limpet's Commute", "Kelp Forests at Night"), next.map { it.title })
+        // a song that isn't an episode gets no link, so no seed and nothing from here
+        assertTrue(module.recommendations(seedTracks = emptyList(), limit = 20).isEmpty())
     }
 
     @Test
