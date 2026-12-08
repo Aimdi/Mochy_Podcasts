@@ -724,8 +724,24 @@ class PodcastsModuleTest {
         assertTrue(found.artists.isEmpty())
         // the shows named with the word lead with their newest episode, then come the episodes search found
         assertEquals("Kelp Forests at Night", found.tracks.first().title)
-        assertTrue(found.tracks.size > 1)
+        // the best matching show brings its three newest, so they're there without tapping the show
+        assertEquals(listOf("Kelp Forests at Night", "The Limpet's Commute", "Barnacles & Other Roommates"), found.tracks.take(3).map { it.title })
+        assertTrue(found.tracks.size > 3)
         assertTrue(module.search("  ", 20).tracks.isEmpty())
+    }
+
+    @Test
+    fun aShowsRowSaysWhetherItIsFollowed() = runBlocking {
+        val (module, _) = module()
+        // mochy shows "publisher · year" under a show: in the year's place goes its topic, or that it's followed
+        val before = module.search("tidepool", 20).albums.first()
+        assertTrue(before.releaseYear == null || !before.releaseYear!!.contains("Following"))
+        assertTrue(module.subscribeChannel("podshow_i1500000001", true))
+        val after = module.search("tidepool", 20).albums
+        assertEquals("✓ Following", after.first().releaseYear)
+        assertTrue(after.drop(1).none { it.releaseYear == "✓ Following" })
+        // a tap searches name and publisher only, so the mark doesn't change where it lands
+        assertEquals("Tidepool Radio", module.search("${after.first().name} ${after.first().artist}", 20).artists.single().name)
     }
 
     @Test

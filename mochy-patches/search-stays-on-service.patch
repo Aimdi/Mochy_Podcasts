@@ -1,0 +1,62 @@
+diff --git a/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/NavigationBuilder.kt b/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/NavigationBuilder.kt
+index b5375d25..06ccc104 100644
+--- a/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/NavigationBuilder.kt
++++ b/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/NavigationBuilder.kt
+@@ -674,11 +674,12 @@ fun NavGraphBuilder.navigationBuilder(
+     }
+ 
+     composable(
+-        route = "search/{query}",
++        route = "search/{query}?source={source}",
+         arguments = listOf(
+             navArgument("query") {
+                 type = NavType.StringType
+             },
++            navArgument("source") { type = NavType.StringType; nullable = true; defaultValue = null },
+         ),
+         enterTransition = {
+             fadeIn(tween(250))
+diff --git a/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/search/OnlineSearchResult.kt b/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/search/OnlineSearchResult.kt
+index 8a39da22..2ddbfaf5 100644
+--- a/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/search/OnlineSearchResult.kt
++++ b/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/search/OnlineSearchResult.kt
+@@ -199,7 +199,8 @@ fun OnlineSearchResult(
+             val text = raw.trim()
+             if (text.isNotEmpty() && text != viewModel.query) {
+                 focusManager.clearFocus()
+-                navController.navigate(searchRoute(text)) {
++                // the rows that submit are a service's artists and albums, so the new search stays on that service
++                navController.navigate(searchRoute(text, viewModel.selectedSource)) {
+                     popUpTo(searchRoute(viewModel.query)) {
+                         inclusive = true
+                     }
+diff --git a/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/search/SearchRoute.kt b/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/search/SearchRoute.kt
+index 60ecad42..3789d2d3 100644
+--- a/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/search/SearchRoute.kt
++++ b/app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/search/SearchRoute.kt
+@@ -6,3 +6,7 @@ import android.net.Uri
+ 
+ // navigation decodes the query once on its own, so it must not be decoded again; urlencoder's + for a space made a typed + turn into a space
+ fun searchRoute(query: String): String = "search/${Uri.encode(query)}"
++
++// a search that should open on one source of the search stack, such as a show tapped in a service's results staying on that service
++fun searchRoute(query: String, source: String?): String =
++    searchRoute(query) + (source?.let { "?source=${Uri.encode(it)}" } ?: "")
+diff --git a/app/src/main/kotlin/com/mochyy/mochymusic/viewmodels/OnlineSearchViewModel.kt b/app/src/main/kotlin/com/mochyy/mochymusic/viewmodels/OnlineSearchViewModel.kt
+index 8579102f..395b689e 100644
+--- a/app/src/main/kotlin/com/mochyy/mochymusic/viewmodels/OnlineSearchViewModel.kt
++++ b/app/src/main/kotlin/com/mochyy/mochymusic/viewmodels/OnlineSearchViewModel.kt
+@@ -82,7 +82,12 @@ constructor(
+     /** every source search can switch between, from the app graph's search stack, the first one being where it opens */
+     val sources: List<Pair<String, String>> = AppRoutes.searchSources().map { id -> id to sourceName(id) }
+ 
+-    var selectedSource by mutableStateOf(sources.firstOrNull()?.first ?: SlotItems.Catalog)
++    // a search started from a service's own results opens on that service again, any other on the first of the stack
++    private val startSource = savedStateHandle.get<String>("source")
++
++    var selectedSource by mutableStateOf(
++        sources.firstOrNull { it.first == startSource }?.first ?: sources.firstOrNull()?.first ?: SlotItems.Catalog,
++    )
+         private set
+ 
+     private var searchJob: Job? = null

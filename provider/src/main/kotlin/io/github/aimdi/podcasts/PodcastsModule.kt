@@ -1061,8 +1061,11 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
                 } else {
                     // no show called exactly that: the newest episode of each of the few shows whose name has the words in
                     // it comes first, so "handelsblatt" starts with today's briefing rather than an old episode that mentions it
+                    // the best of them brings a few more, so its latest are there without tapping it (a tap starts a new
+                    // search, which mochy opens on its first source again); each show's newest still comes first
                     val leaders = foundShows.filter { typed.isNotEmpty() && typed in Text.nameKey(it.title) }.take(LeadingShows)
-                    leaders.map { show -> async { quickNewest(show, 1) } }.awaitAll().flatten()
+                    val newest = leaders.mapIndexed { i, show -> async { quickNewest(show, if (i == 0) TopLeaderEpisodes else 1) } }.awaitAll()
+                    newest.map { it.take(1) }.flatten() + newest.firstOrNull().orEmpty().drop(1)
                 }
             }
             val foundEpisodes = episodeSearch.await()
@@ -1266,13 +1269,22 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         )
     }
 
+    // mochy writes a show's row as "publisher · year": the year's place says whether it's followed, or else its topic.
+    // a tap only searches name and publisher, so this never gets in the way of finding the show again
     private fun showAlbum(show: Show) = IntegrationAlbum(
         id = show.key,
         name = show.title,
         artist = show.author,
+        releaseYear = showNote(show),
         artworkUrl = show.image,
         shareUrl = show.link ?: show.feedUrl,
     )
+
+    private fun showNote(show: Show): String? {
+        if (subscriptions.any { it.key == show.key }) return words.following
+        val genreId = show.genreId ?: shows.get(show.key)?.genreId ?: return null
+        return AppleDirectory.Genres.firstOrNull { it.id == genreId }?.let(words::genre)
+    }
 
     private fun showArtist(show: Show) = IntegrationArtist(
         id = show.key,
@@ -1471,7 +1483,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.5.5"
+        const val Version = "1.5.6"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1522,6 +1534,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val ServiceShowEpisodes = 50
         private const val HomeShows = 4
         private const val LeadingShows = 3
+        private const val TopLeaderEpisodes = 3
         private const val FeedWaitMs = 4_000L
         // mochy's suggestions ask for 8, its search page for 25 and its genre pages for 6
         private const val TypingLimit = 8
