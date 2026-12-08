@@ -563,6 +563,38 @@ class PodcastsModuleTest {
         assertTrue(host.asked.last().contains("/de/rss/toppodcasts/"))
     }
 
+    @Test
+    fun whatYouPlayIsTheServicesHistoryForHome() = runBlocking {
+        val saved = HashMap<String, String>()
+        val (module, _) = module(FakeHost.withDirectory(saved))
+        assertTrue(module.listeningHistory(16).isEmpty())
+        val found = module.search("tidepool radio", 25).tracks
+        // mochy plays two episodes by their titles, the way it does next to the music catalog
+        for (t in listOf(found[2], found[0])) {
+            val r = module.resolve(TrackQuery(t.title, listOf(t.artist), t.album, t.durationMs), emptyMap())
+            assertTrue(r is ResolveResult.Found)
+        }
+        // a song that isn't an episode isn't written down
+        module.resolve(TrackQuery("Bohemian Rhapsody", listOf("Queen"), "A Night at the Opera", 354_000), emptyMap())
+        val history = module.listeningHistory(16)
+        assertEquals(listOf(found[0].title, found[2].title), history.map { it.track.title })
+        assertEquals("Tidepool Radio", history.first().track.artist)
+        assertNotNull(history.first().playedAtMs)
+        // it's kept over a restart, and what home asks next for it is the rest of the show
+        val (again, _) = module(FakeHost.withDirectory(saved))
+        val later = again.listeningHistory(16)
+        assertEquals(history.map { it.track.id }, later.map { it.track.id })
+        assertTrue(again.recommendations(listOfNotNull(later.first().track.id), emptyList(), 14).isNotEmpty())
+    }
+
+    @Test
+    fun homesDailyPicksWithNoSeedAreTheNewestOfTheShowsFollowed() = runBlocking {
+        val (module, _) = module()
+        assertTrue(module.recommendations(emptyList(), emptyList(), 12).isEmpty())
+        module.addLink("https://podcasts.apple.com/us/podcast/tidepool-radio/id1500000001")
+        assertEquals(listOf("Kelp Forests at Night"), module.recommendations(emptyList(), emptyList(), 12).map { it.title })
+    }
+
     // ---- shows you follow ----
 
     @Test
@@ -725,6 +757,29 @@ class PodcastsModuleTest {
         val full = module.search("tidepool", 25)
         assertEquals("Kelp Forests at Night", full.tracks.first().title)
         assertTrue(host.asked.drop(before).none { "entity=podcast&" in it })
+    }
+
+    @Test
+    fun aHugeFeedIsAskedForItsFirstPartStraightAwayNextTime() = runBlocking {
+        val saved = HashMap<String, String>()
+        // like mochy: a whole answer over 10 MB is refused, a range is answered with its 8 MB
+        val part = FakeHost.resource("feed_tidepool.xml") + ByteArray(8 * 1024 * 1024) { ' '.code.toByte() }
+        fun host() = FakeHost.withDirectory(saved).apply {
+            routes.add(0, { r: com.mochyy.mochymusic.module.HttpRequest -> r.url == FakeHost.Feed } to { r: com.mochyy.mochymusic.module.HttpRequest ->
+                if (r.headers["Range"] == null) throw IOException("response too big")
+                HttpResponse(206, part.copyOf(8 * 1024 * 1024))
+            })
+        }
+        val album = com.mochyy.mochymusic.module.IntegrationAlbum(id = "i1500000001", name = "Tidepool Radio", artist = "Harbor Audio")
+        val first = host()
+        val (module, _) = module(first)
+        assertEquals(4, module.albumTracks(album).size)
+        assertEquals(2, first.requests.count { it.url == FakeHost.Feed })
+        // after a restart, one request for the first part and no 10 MB in vain
+        val again = host()
+        val (later, _) = module(again)
+        assertEquals(4, later.albumTracks(album).size)
+        assertEquals(listOf("bytes=0-8388607"), again.requests.filter { it.url == FakeHost.Feed }.map { it.headers["Range"] })
     }
 
     @Test

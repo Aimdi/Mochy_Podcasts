@@ -9,7 +9,7 @@ Search for shows, browse the charts, follow the ones you like and play their epi
 **Next to your music (Mochy 10.1 and newer, recommended).** Keep YouTube Music (or whichever music pack you use) on top. Podcasts joins as an extra source:
 
 - **Search:** type something, then tap the **Podcasts** chip above the results. Episodes show up under the songs heading, starting with the newest episode of the shows whose name you typed, and shows under the albums heading. A show you typed the exact name of gets the big card on top: tap it to play its newest episodes. Tap a show in the list to see its episodes.
-- **Home:** under your normal Home feed, Podcasts adds a row of **new episodes from the shows you follow** and a row of **popular shows**.
+- **Home:** under your normal Home feed, Podcasts adds a row of **new episodes from the shows you follow** and a row of **popular shows**. Once you have listened to an episode, Mochy may add a **"Because you like …"** row with more of that show (the pack remembers the last 50 episodes you started, on your phone only).
 - **Playing:** episodes play straight from the show's own feed. If the same episode is also on YouTube Music, Mochy may play that copy instead.
 - **Your podcasts:** tap Podcasts in Mochy's module list to open its page. The **Albums** tab lists the shows you follow (tap one for its episodes), and **Playlists** has the newest episodes of all of them. **Module settings** on that page is where you follow shows and change the settings. Don't use the import buttons there: they try to turn episodes into YouTube Music songs.
 - **Up next:** when an episode ends, the next one plays: the ones that came out after it, then the newest of your other shows. Mochy adds Podcasts under **Up next** in App Manager by itself, below YouTube Music. YouTube has nothing to say about an episode, so Podcasts gets its turn.
@@ -69,12 +69,13 @@ Mochy's Library tab has fixed tiles (Songs, Playlists, Albums, Artists, ...) and
 - When Apple has nothing or isn't answering, show search asks two open directories instead: [fyyd](https://fyyd.de) and [gpodder.net](https://gpodder.net). A search that still finds nothing because a directory didn't answer says so, rather than showing a bare "no results".
 - Episodes come straight from each show's own RSS feed, and the audio is played from the address the show's publisher put in that feed. Feeds with the usual mistakes (stray `&` signs, web-page words like `&nbsp;`, odd characters, mp3s labelled as "data") are tidied up and read anyway.
 - While you type, Mochy asks a service for suggestions after every letter if Podcasts is first in your search order. The pack only looks up show names then, and asks Apple at most six times a minute, so Apple's limit is still free when you press search.
+- A feed bigger than Mochy's 10 MB limit (The Daily's is 20 MB) is read from its first 8 MB, which still holds over a thousand episodes. The pack remembers such feeds and asks for the 8 MB straight away next time.
 - BBC episodes are asked for over https all the way to the audio file, since Mochy's player refuses the plain http address the BBC would otherwise forward to.
 - When Apple is busy, the backup show search puts shows whose names contain the words you typed first, and asks gpodder too when fyyd has none.
 - Search never waits more than about four seconds for a show's feed. If a feed is slow, the newest episodes come from Apple's directory instead, and the feed keeps loading in the background for when you open the show.
 - The top-shows rows use Apple's full charts, including shows marked explicit, and fall back to Apple's newer chart service (rss.marketingtools.apple.com) when the old one has nothing.
 
-The pack runs in Mochy's sandbox for community packs. It cannot touch files, and what it stores is only the list of shows you follow plus a small index for finding episodes again (show names, and the last 300 episodes it showed you, so they play at once after a restart).
+The pack runs in Mochy's sandbox for community packs. It cannot touch files, and what it stores is only the list of shows you follow plus a small index for finding episodes again (show names, and the last 300 episodes it showed you, so they play at once after a restart), the last 50 episodes you started, and which feeds are too big to load whole. None of it leaves your phone.
 
 ## Limits to know about
 
@@ -90,7 +91,7 @@ Mochy is a music player, and a pack can only fill in what Mochy asks for. These 
 
 And some that come from the pack or from podcasts themselves:
 
-- **Not yet tried on a phone.** The pack is covered by 83 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. It was also run against the real services: Apple's directory and charts, fyyd, gpodder and real feeds from NPR, the BBC, the New York Times, Megaphone and Simplecast. Searching, opening shows, following a show and finding the audio file all worked there. How it behaves inside the app was worked out by reading Mochy's source code. Please open an issue if something misbehaves.
+- **Not yet tried on a phone.** The pack is covered by 86 automated tests, including ones that drive it through the same bridge Mochy uses, and the built file passes the SDK's own check. It was also run against the real services: Apple's directory and charts, fyyd, gpodder and real feeds from NPR, the BBC, the New York Times, Megaphone and Simplecast. Searching, opening shows, following a show and finding the audio file all worked there. How it behaves inside the app was worked out by reading Mochy's source code. Please open an issue if something misbehaves.
 - Mochy caps a single download at 10 MB. For shows with an enormous feed the pack loads the first 8 MB, and if that fails it falls back to the latest 200 episodes from Apple.
 - Mochy's player does not open plain `http` links or follow a redirect from `https` to `http`. The pack asks for every feed and episode over `https`, which nearly all podcast hosts support; the rare one that does not will not play.
 - Video-only episodes are skipped.

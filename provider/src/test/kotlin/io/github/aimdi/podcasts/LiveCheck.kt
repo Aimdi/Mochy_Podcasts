@@ -168,7 +168,10 @@ class LiveCheck {
         for (url in feeds) {
             val began = System.currentTimeMillis()
             val result = runCatching {
-                val answer = host.http(HttpRequest(url, headers = mapOf("User-Agent" to "MochyPodcasts/test")))
+                // like the module: a feed over mochy's 10 MB is asked for its first 8 MB
+                val answer = runCatching { host.http(HttpRequest(url, headers = mapOf("User-Agent" to "MochyPodcasts/test"))) }.getOrElse {
+                    host.http(HttpRequest(url, headers = mapOf("User-Agent" to "MochyPodcasts/test", "Range" to "bytes=0-8388607")))
+                }
                 if (!answer.ok) return@runCatching "HTTP ${answer.code}"
                 val feed = RssFeed.parse(answer.body, "u1", url) ?: return@runCatching "!! NOT READ (${answer.body.size} bytes)"
                 if (feed.episodes.isNotEmpty()) good++

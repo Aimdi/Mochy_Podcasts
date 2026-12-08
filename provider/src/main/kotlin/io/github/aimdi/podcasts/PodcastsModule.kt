@@ -10,6 +10,7 @@ import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.FieldKind
 import com.mochyy.mochymusic.module.HttpRequest
 import com.mochyy.mochymusic.module.IntegrationAlbum
+import com.mochyy.mochymusic.module.IntegrationHistoryEntry
 import com.mochyy.mochymusic.module.IntegrationArtist
 import com.mochyy.mochymusic.module.IntegrationCapability
 import com.mochyy.mochymusic.module.IntegrationPlaylist
@@ -715,6 +716,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         preferMp4: Boolean,
     ): BackendAudioStream? = io {
         val (episode, show) = find(videoId) ?: return@io null
+        played.played(episode)
         BackendAudioStream(
             streamUrl = playable(episode.audioUrl, forDownloadToo = true),
             mimeType = episode.mimeType,
@@ -755,6 +757,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
             return@io ResolveResult.NotFound("That episode is no longer in its show's feed")
         }
         val (episode, show) = found
+        played.played(episode)
         val codec = Text.codecLabel(episode.mimeType)
         report(DiagnosticStep(step, true, "${episode.title} · ${show.title}"))
         ResolveResult.Found(
@@ -879,16 +882,31 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         if (offline) return null
         val h = host ?: return null
         val headers = mapOf("User-Agent" to UserAgent, "Accept" to "application/rss+xml, application/xml, text/xml, */*")
+        // a feed known to be over mochy's limit is asked for its first part straight away, rather than 10 MB in vain first
+        if (url in bigFeeds()) firstPart(h, url, headers)?.let { return it }
         return try {
             h.http(HttpRequest(url, headers = headers)).takeIf { it.ok }?.body
         } catch (e: Exception) {
             // mochy stops reading a huge answer; the start of the feed still has the newest episodes
             h.log("feed didn't load whole (${e.message}), asking for its first part")
-            runCatching {
-                h.http(HttpRequest(url, headers = headers + ("Range" to "bytes=0-${MaxFeedBytes - 1}")))
-                    .takeIf { it.code == 206 }?.body
-            }.getOrNull()
+            firstPart(h, url, headers)?.also { part -> if (part.size >= MaxFeedBytes) noteBigFeed(url) }
         }
+    }
+
+    private fun firstPart(h: ModuleHost, url: String, headers: Map<String, String>): ByteArray? = runCatching {
+        h.http(HttpRequest(url, headers = headers + ("Range" to "bytes=0-${MaxFeedBytes - 1}"))).takeIf { it.code == 206 }?.body
+    }.getOrNull()
+
+    @Volatile private var bigFeedList: List<String>? = null
+
+    private fun bigFeeds(): List<String> =
+        bigFeedList ?: host?.storage?.get(BigFeedsKey).orEmpty().lines().filter { it.isNotBlank() }.also { bigFeedList = it }
+
+    @Synchronized
+    private fun noteBigFeed(url: String) {
+        val list = (bigFeeds() - url + url).takeLast(MaxBigFeeds)
+        bigFeedList = list
+        host?.storage?.set(BigFeedsKey, list.joinToString("\n"))
     }
 
     private fun getText(url: String): String? {
@@ -1133,7 +1151,28 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      * What a radio started from search plays. From a show (the big card on top): its newest episodes. From an
      * episode: the ones that came out after it, then the newest of the other shows you follow, then older ones.
      */
+    /**
+     * The episodes played lately. Mochy builds Home's "Because you like" row and its daily picks from a service's
+     * history, so these bring more of the shows you're listening to onto Home. Mochy keeps its own history of what
+     * it played; Podcasts doesn't say it has a history to sync, so nothing is counted twice.
+     */
+    override suspend fun listeningHistory(limit: Int): List<IntegrationHistoryEntry> = io {
+        played.recent(limit).mapNotNull { play ->
+            val episode = episodes.get(play.episodeId) ?: memo.find(play.showKey, play.title, null)?.episode ?: return@mapNotNull null
+            val show = shows.get(play.showKey) ?: feeds.get(play.showKey)?.show
+                ?: subscriptions.firstOrNull { it.key == play.showKey }
+                ?: memo.find(play.showKey, play.title, null)?.let { Show(play.showKey, it.showTitle) }
+                ?: return@mapNotNull null
+            IntegrationHistoryEntry(track = trackOf(episode, show), playedAtMs = play.atMs, contextName = show.title)
+        }.also { saveNames() }
+    }
+
     override suspend fun recommendations(seedTracks: List<String>, seedArtists: List<String>, limit: Int): List<IntegrationTrack> = io {
+        // nothing to start from (Home's daily picks for someone new): the newest episode of each show followed
+        if (seedTracks.isEmpty() && seedArtists.isEmpty()) {
+            return@io latest(subscriptions.take(MaxFollowedOnHome), 1, NewEpisodeDays, limit)
+                .map { (show, episode) -> trackOf(episode, show) }.also { saveNames() }
+        }
         val fromShows = seedArtists.flatMap { key -> runCatching { newestOf(showFor(key), limit) }.getOrDefault(emptyList()) }
         // up next names its seed by the end of the link matchTrackLink gave, so that's looked up as well as an episode's id
         val seeds = seedTracks.map { linkSeeds[it] ?: it }
@@ -1235,6 +1274,8 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
 
     // shows by name, for playing an episode Mochy only knows by title and show. kept as one line per show, newest last
     private val names = ConcurrentHashMap<String, String>()
+    private val played = PlayedLog(load = { host?.storage?.get(PlayedKey) }, store = { host?.storage?.set(PlayedKey, it) }, now = { now() })
+
     private val memo = EpisodeMemo(load = { host?.storage?.get(MemoKey) }, store = { host?.storage?.set(MemoKey, it) })
     private val nameOrder = ArrayDeque<String>()
     @Volatile private var namesChanged = false
@@ -1420,7 +1461,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     companion object {
         /** the same id as the provider in pack/pack.json: mochy turns a community pack away when the two differ */
         const val Id = "aimdi.podcasts"
-        const val Version = "1.5.2"
+        const val Version = "1.5.3"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1437,6 +1478,9 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val FollowedKey = "followed"
         private const val NamesKey = "names"
         private const val MemoKey = "episodes"
+        private const val BigFeedsKey = "bigfeeds"
+        private const val PlayedKey = "played"
+        private const val MaxBigFeeds = 50
         private const val MaxNames = 400
 
         private const val Minute = 60_000L

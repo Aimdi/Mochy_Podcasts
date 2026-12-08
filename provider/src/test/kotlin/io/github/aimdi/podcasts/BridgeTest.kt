@@ -89,6 +89,8 @@ class BridgeTest {
         assertEquals(3, module.recommendations(seedArtists = listOf("i1500000001"), limit = 3).size)
         val played = module.resolve(TrackQuery("Low Tide", listOf("Tidepool Radio"), album = "Tidepool Radio"), emptyMap())
         assertEquals("https://cdn.example/tidepool/1.mp3", (played as ResolveResult.Found).stream.url)
+        // what was played comes back as the service's history, which home builds its "because you like" row from
+        assertEquals(listOf("Low Tide"), module.listeningHistory(16).map { it.track.title })
         // the service's own page: your shows and what's new in them
         module.addLink("1500000001")
         assertEquals(listOf("Tidepool Radio"), module.savedAlbums(200).map { it.name })
