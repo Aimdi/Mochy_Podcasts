@@ -2,6 +2,7 @@ package io.github.aimdi.podcasts
 
 import com.mochyy.mochymusic.module.AccountState
 import com.mochyy.mochymusic.module.ItemListModule
+import com.mochyy.mochymusic.module.MetadataModule
 import com.mochyy.mochymusic.module.ModuleChoice
 import com.mochyy.mochymusic.module.ModuleFeature
 import com.mochyy.mochymusic.module.ModuleFields
@@ -24,6 +25,7 @@ import com.mochyy.mochymusic.module.SourceModule
 class PodcastsService internal constructor(internal val core: PodcastsModule) :
     ServiceIntegrationModule by core,
     SourceModule by core,
+    MetadataModule by core,
     ModuleFields by core,
     ItemListModule by core {
 

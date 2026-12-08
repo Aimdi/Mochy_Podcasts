@@ -14,6 +14,7 @@ import com.mochyy.mochymusic.module.catalog.WatchEndpoint
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,7 +37,7 @@ class BridgeTest {
         val module = open()
         assertEquals(PodcastsModule.Id, module.info.id)
         assertEquals(PodcastsModule.Version, module.info.version)
-        assertEquals(setOf(ModuleFeature.AudioSource, ModuleFeature.Integration), module.adds)
+        assertEquals(setOf(ModuleFeature.AudioSource, ModuleFeature.Integration, ModuleFeature.Metadata), module.adds)
         // mochy takes the first catalog in its list for the whole app, and the list follows the stream order Podcasts
         // has to lead for episodes to play: as a catalog it would take the music away from search and home
         assertFalse(module.supportsCatalog)
@@ -106,6 +107,13 @@ class BridgeTest {
         assertEquals(4, module.playlistTracks(module.playlists(200).first()).size)
         // and the genres for the grid on the search page
         assertTrue(module.categories().any { it.title == "Comedy" })
+        // the player's "about" sheet for an episode: its notes and what the show is
+        val about = module.metadata(TrackQuery("Kelp Forests at Night", listOf("Tidepool Radio · 3 Jun 2025"), durationMs = 3_723_000L))
+        assertEquals("Tidepool Radio", about?.album)
+        assertEquals("2025-06-03", about?.releaseDate)
+        assertEquals("Harbor Audio", about?.label)
+        assertTrue(about?.about.orEmpty(), about?.about.orEmpty().startsWith("We dive after dark."))
+        assertTrue(about?.about.orEmpty(), "Tidepool Radio: Stories from the shoreline & beyond." in about?.about.orEmpty())
         module.close()
     }
 
@@ -117,6 +125,8 @@ class BridgeTest {
         val before = host.asked.size
         val answer = module.resolve(TrackQuery("Espresso", listOf("Sabrina Carpenter"), album = "Short n' Sweet", durationMs = 175_000L), emptyMap())
         assertFalse(answer is ResolveResult.Found)
+        // nor does its about sheet ask anything
+        assertNull(module.metadata(TrackQuery("Espresso", listOf("Sabrina Carpenter"), album = "Short n' Sweet", durationMs = 175_000L)))
         assertEquals(before, host.asked.size)
         module.close()
     }

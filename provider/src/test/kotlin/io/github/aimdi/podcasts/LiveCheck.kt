@@ -102,14 +102,14 @@ class LiveCheck {
                     println("  tap '${show.name}': ${episodes.size} episodes, newest: ${episodes.firstOrNull()?.title?.take(60)}")
                     val first = episodes.firstOrNull() ?: return@runBlocking println("  !! SHOW OPENS EMPTY")
                     // next to the music catalog mochy plays it by its title, show and length
-                    val played = module.resolve(TrackQuery(first.title, listOf(first.artist), first.album, first.durationMs), emptyMap())
+                    val played = module.resolve(TrackQuery(first.title, mochyArtists(first.artist), first.album, first.durationMs), emptyMap())
                     println("  play: " + when (played) {
                         is ResolveResult.Found -> "OK ${played.stream.url.take(90)} (${played.stream.codec})"
                         else -> "!! $played"
                     })
                     // an episode found by search, played the same way
                     found.tracks.drop(1).firstOrNull()?.let { t ->
-                        val r = module.resolve(TrackQuery(t.title, listOf(t.artist), t.album, t.durationMs), emptyMap())
+                        val r = module.resolve(TrackQuery(t.title, mochyArtists(t.artist), t.album, t.durationMs), emptyMap())
                         println("  play search hit '${t.title.take(40)}': " + if (r is ResolveResult.Found) "OK" else "!! $r")
                     }
                 }
@@ -119,6 +119,55 @@ class LiveCheck {
             if (System.getenv("SHOW_REQUESTS") == "1") mine.forEach { println("    > ${it.take(140)}") }
         }
         println("\nrequests: ${host.asked.size}")
+    }
+
+    /** how mochy turns a service track's artist line into the song's artists */
+    private fun mochyArtists(line: String): List<String> =
+        line.split(",", "&", "feat.", "ft.").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(line) }
+
+    /** the pack's own page (Albums and Playlists tabs), the topic grid on the search page, and a topic's search */
+    @Test
+    fun theLibraryPageAndTopics() = runBlocking {
+        val (module, _) = module()
+        time("topic grid") {
+            runBlocking {
+                val topics = module.categories()
+                println("  topics: ${topics.size}, with a cover: ${topics.count { it.artworkUrl != null }}: " + topics.take(6).joinToString(" | ") { it.title })
+                val tile = module.search(topics.first { it.title == "Comedy" }.query ?: "Comedy", 6)
+                println("  tile 'Comedy' covers: " + tile.albums.joinToString(" | ") { it.name })
+            }
+        }
+        time("topic search") {
+            runBlocking {
+                val page = module.search("True Crime", 20)
+                println("  'True Crime': shows " + page.albums.take(5).joinToString(" | ") { it.name })
+                println("    episodes: " + page.tracks.take(4).joinToString(" | ") { "${it.title.take(40)} [${it.artist}]" })
+            }
+        }
+        time("albums tab") {
+            runBlocking {
+                val shows = module.savedAlbums(200)
+                println("  albums tab: " + shows.take(8).joinToString(" | ") { "${it.name} (${it.releaseYear})" })
+                val show = shows.firstOrNull() ?: return@runBlocking println("  !! ALBUMS TAB EMPTY")
+                val list = module.albumTracks(show)
+                println("  tap '${show.name}': ${list.size} episodes")
+                list.take(3).forEach { println("    ${it.title.take(60)}  —  ${it.artist}  ${it.durationMs?.div(60000)} min") }
+                val first = list.firstOrNull() ?: return@runBlocking println("  !! SHOW OPENS EMPTY")
+                val played = module.resolve(TrackQuery(first.title, mochyArtists(first.artist), first.album, first.durationMs), emptyMap())
+                println("  play it: " + if (played is ResolveResult.Found) "OK ${played.stream.url.take(80)}" else "!! $played")
+                val about = module.metadata(TrackQuery(first.title, mochyArtists(first.artist), first.album, first.durationMs))
+                println("  about it: ${about?.genres} ${about?.releaseDate} label=${about?.label} album=${about?.album}")
+                println("    " + about?.about?.take(300)?.replace("\n", " / "))
+            }
+        }
+        time("playlists tab") {
+            runBlocking {
+                module.playlists(200).forEach { playlist ->
+                    val tracks = module.playlistTracks(playlist)
+                    println("  playlist '${playlist.name}': ${tracks.size}: " + tracks.take(3).joinToString(" | ") { "${it.title.take(35)} [${it.artist}]" })
+                }
+            }
+        }
     }
 
     @Test

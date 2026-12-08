@@ -24,6 +24,7 @@ import com.mochyy.mochymusic.module.ItemProblem
 import com.mochyy.mochymusic.module.ItemsAdded
 import com.mochyy.mochymusic.module.MODULE_API_VERSION
 import com.mochyy.mochymusic.module.MatchedTrack
+import com.mochyy.mochymusic.module.MetadataModule
 import com.mochyy.mochymusic.module.ModuleFeature
 import com.mochyy.mochymusic.module.ModuleField
 import com.mochyy.mochymusic.module.ModuleFields
@@ -36,6 +37,7 @@ import com.mochyy.mochymusic.module.SourceModule
 import com.mochyy.mochymusic.module.SourceStream
 import com.mochyy.mochymusic.module.StreamFormat
 import com.mochyy.mochymusic.module.StreamOption
+import com.mochyy.mochymusic.module.TrackMetadata
 import com.mochyy.mochymusic.module.TrackQuery
 import com.mochyy.mochymusic.module.catalog.AlbumItem
 import com.mochyy.mochymusic.module.catalog.AlbumPage
@@ -84,7 +86,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipInputStream
 
-class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, ModuleFields, ItemListModule {
+class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, MetadataModule, ModuleFields, ItemListModule {
 
     override val info = ModuleInfo(
         id = Id,
@@ -96,7 +98,8 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         author = "aimdi",
     )
 
-    override val adds: Set<ModuleFeature> = setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource, ModuleFeature.Integration)
+    override val adds: Set<ModuleFeature> =
+        setOf(ModuleFeature.Catalog, ModuleFeature.AudioSource, ModuleFeature.Integration, ModuleFeature.Metadata)
 
     /**
      * What makes Podcasts usable next to YouTube Music: Mochy only ever uses one catalog, but every service with
@@ -782,6 +785,29 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
     }
 
     /**
+     * What the player's "about" sheet says of an episode: its show notes and what the show is, the day it came out,
+     * the show's topic, the show (as the album) and its publisher (as the label). Mochy asks this of every song whose
+     * about sheet is opened; a song that isn't an episode handed out here gets no answer, without a request.
+     */
+    override suspend fun metadata(track: TrackQuery): TrackMetadata? = io {
+        val id = track.videoId?.takeIf(Ids::isEpisodeId)?.takeIf(::isKnown)
+        val showKey = if (id == null) showNamedIn(track) ?: return@io null else null
+        val (episode, show) = runCatching { if (id != null) find(id) else findByTitle(showKey!!, track) }.getOrNull() ?: return@io null
+        // an episode written down before a restart has no notes with it: they're in the feed
+        val feed = if (episode.description == null || show.description == null) runCatching { loadFeed(show.key) }.getOrNull() else null
+        val notes = episode.description ?: feed?.episodes?.firstOrNull { it.id == episode.id }?.description
+        val about = (show.description ?: feed?.show?.description)?.let { "${show.title}: $it" }
+        val genreId = show.genreId ?: shows.get(show.key)?.genreId ?: feed?.show?.genreId
+        TrackMetadata(
+            album = show.title,
+            releaseDate = Text.isoDate(episode.publishedMs),
+            genres = listOfNotNull(AppleDirectory.Genres.firstOrNull { it.id == genreId }?.let(words::genre), words.podcast),
+            label = show.author.ifBlank { feed?.show?.author.orEmpty() }.ifBlank { null },
+            about = listOfNotNull(notes, about).distinct().joinToString("\n\n").take(AboutChars).ifBlank { null },
+        )
+    }
+
+    /**
      * An episode's link the way mochy's player can open it. Mochy refuses plain http, and nearly every podcast host
      * answers https as well. And when saving a song for offline mochy adds "&range=…" to the link, which only gives a
      * working link if there's a "?" in it already.
@@ -1053,7 +1079,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
                 artists = listOf(showArtist(show)),
             ).also { saveNames() }
         }
-        genreNamed(text)?.let { genre -> return@io genrePage(genre, withEpisodes = limit > TypingLimit) }
+        genreNamed(text)?.let { genre -> return@io genrePage(genre, limit) }
         if (limit <= TypingLimit) return@io whileTyping(text)
         val began = now()
         coroutineScope {
@@ -1118,7 +1144,12 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
      * first few shows as songs. Mochy asks the same with a small limit for each tile's pictures; that gets the shows
      * only, from one chart request that's then kept for an hour.
      */
-    private suspend fun genrePage(genre: Genre, withEpisodes: Boolean): IntegrationSearchResult = coroutineScope {
+    /**
+     * A genre's page: its chart's shows, and the newest episode of the first few. Mochy also asks each tile of its
+     * genre grid for a picture with a small search, and takes two covers from it: that gets a few shows and no episodes.
+     */
+    private suspend fun genrePage(genre: Genre, limit: Int): IntegrationSearchResult = coroutineScope {
+        val withEpisodes = limit > TypingLimit
         val began = now()
         val top = runCatching { topShows(genre.id) }.getOrDefault(emptyList())
         if (top.isEmpty()) {
@@ -1131,7 +1162,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         }.awaitAll().flatten().sortedByDescending { (_, episode) -> episode.publishedMs ?: 0L }
         IntegrationSearchResult(
             tracks = newest.map { (show, episode) -> trackOf(episode, show) },
-            albums = top.map(::showAlbum),
+            albums = (if (withEpisodes) top else top.take(limit)).map(::showAlbum),
         ).also { saveNames() }
     }
 
@@ -1644,7 +1675,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
          * the pack came after. Under a new id Mochy meets it as new and places it everywhere it fits.
          */
         const val Id = "aimdi.mochypodcasts"
-        const val Version = "1.7.0"
+        const val Version = "1.8.0"
         const val SourceUrl = "https://github.com/aimdi/mochy_podcasts"
 
         private const val UserAgent = "MochyPodcasts/$Version"
@@ -1654,6 +1685,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val FieldOrder = "order"
         private const val FieldDays = "days"
         private const val DaySeparator = " · "
+        private const val AboutChars = 5000
 
 
         // storage: which show an episode id's first five letters stand for, where a show's feed is, and the followed shows
@@ -1688,7 +1720,7 @@ class PodcastsModule : CatalogModule, ServiceIntegrationModule, SourceModule, Mo
         private const val LibraryShows = 6
         private const val PopularShows = 12
         private const val PlayedLogSize = 50
-        private const val GenreEpisodes = 4
+        private const val GenreEpisodes = 8
         private const val ShowPageEpisodes = 500
         private const val PerShowInPlaylist = 10
         private const val PlaylistDays = 60L

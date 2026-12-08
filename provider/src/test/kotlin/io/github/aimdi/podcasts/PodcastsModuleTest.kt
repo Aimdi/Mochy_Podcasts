@@ -1096,6 +1096,24 @@ class PodcastsModuleTest {
         assertEquals("Tidepool Radio", module.albumTracks(show).first().artist)
     }
 
+    @Test
+    fun theAboutSheetSaysWhatTheEpisodeAndTheShowAre() = runBlocking {
+        val saved = HashMap<String, String>()
+        val (module, _) = module(FakeHost.withDirectory(saved))
+        val show = com.mochyy.mochymusic.module.IntegrationAlbum(id = "i1500000001", name = "Tidepool Radio", artist = "Harbor Audio")
+        val episode = module.albumTracks(show).first { it.title == "The Limpet's Commute" }
+        // after a restart, from what mochy keeps of the song: its title, the line under it and its length
+        val (again, _) = module(FakeHost.withDirectory(saved))
+        val about = again.metadata(TrackQuery(episode.title, mochyArtists(episode.artist), null, episode.durationMs))
+        assertNotNull(about)
+        assertEquals("Tidepool Radio", about!!.album)
+        assertEquals("Harbor Audio", about.label)
+        assertEquals("A slow walk home.\n\nTidepool Radio: Stories from the shoreline & beyond.\n\nNew every Tuesday.", about.about)
+        assertTrue(about.genres.contains("Podcast"))
+        // and music gets no answer
+        assertNull(again.metadata(TrackQuery("Espresso", listOf("Sabrina Carpenter"), "Short n' Sweet", 175_000)))
+    }
+
     /** how mochy turns a service track's artist line into the song's artists */
     private fun mochyArtists(line: String): List<String> =
         line.split(",", "&", "feat.", "ft.").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(line) }
@@ -1110,7 +1128,7 @@ class PodcastsModuleTest {
         assertTrue(spec.contains("\"id\": \"${module.info.id}\""))
         assertTrue(spec.contains("\"version\": \"${module.info.version}\""))
         assertTrue(spec.contains("\"entryClass\": \"${PodcastsService::class.java.name}\""))
-        assertEquals(setOf(ModuleFeature.AudioSource, ModuleFeature.Integration), module.adds)
+        assertEquals(setOf(ModuleFeature.AudioSource, ModuleFeature.Integration, ModuleFeature.Metadata), module.adds)
         assertTrue(Regex("^[a-z0-9][a-z0-9._-]{0,63}$").matches(module.info.id))
         assertEquals(setOf("country", "episodes", "order", "days"), module.fields.map { it.id }.toSet())
         module.fields.forEach { field -> assertTrue(field.id, field.options.isEmpty() || field.options.any { it.id == field.default }) }

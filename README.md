@@ -60,6 +60,7 @@ Mochy's Library tabs are fixed by the app, and a pack can't add one. Your podcas
 
 Under each episode's title it says its show and the day it came out (turn the day off in Settings below). Mochy's own player has what a podcast app needs:
 
+- **Show notes:** tap the episode's title in the player → **About song**. You get the episode's notes and what the show is, its topic, the day it came out and the publisher. Mochy starts that page on Musixmatch, which knows songs but not episodes: the first time, tap **Read it on Modules**, and Mochy remembers it.
 - **Speed:** player → ⋮ menu → **Playback speed and tempo**. "Save for this song only" keeps a speed for one episode.
 - **Sleep timer:** player → ⋮ menu → **Sleep timer**, also "stop when this one ends".
 - **Skip silence:** Settings → Playback → **Skip silence**.
